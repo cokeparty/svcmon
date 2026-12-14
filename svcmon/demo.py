@@ -1,7 +1,9 @@
 """데모 모드용 가짜 실행기: demo/outputs/<host>.<script>.txt를 돌려준다. 파일이 없으면 접속 타임아웃으로 본다."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .scripts import script_name
 from .ssh import RunResult
@@ -26,3 +28,34 @@ class DemoExecutor:
 
     def accept_new_hostkey(self, host: str) -> None:
         self.accepted.append(host)
+
+
+class DemoProbe:
+    """데모 모드의 PC 쪽 점검: 실제 네트워크 대신 demo/outputs/probe.json의 답을 쓴다."""
+
+    def __init__(self, outputs_dir: Path):
+        f = Path(outputs_dir) / "probe.json"
+        self.d = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+
+    def _pick(self, kind, keys, default):
+        m = self.d.get(kind, {})
+        for k in keys:
+            if k in m:
+                return m[k]
+        return m.get("*", default)
+
+    def tcp_check(self, host, port, timeout=3.0):
+        return self._pick("tcp", (f"{host}:{port}", host), "ok"), 3
+
+    def http_check(self, url, timeout=5.0, host_header=None, connect_ip=None):
+        keys = ([connect_ip.split(":")[0]] if connect_ip else []) + [urlsplit(url).hostname]
+        s = self._pick("http", keys, 200)
+        if s is None:
+            return {"status": None, "ms": 3000, "error": "timeout", "waf_suspect": False}
+        return {"status": s, "ms": 12, "error": None, "waf_suspect": s in (403, 406)}
+
+    def tls_days_left(self, host, port, server_name, timeout=5.0):
+        return self._pick("tls_days", (host, server_name), None)
+
+    def resolve(self, name, dns_server=None):
+        return list(self._pick("resolve", (name,), []))

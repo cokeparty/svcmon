@@ -76,6 +76,22 @@ def cmd_status(a) -> int:
     return _summary_exit(data["summary"])
 
 
+def cmd_links(a) -> int:
+    data = api("POST", "/api/links/run") if a.now else api("GET", "/api/links")
+    states = [e["state"] for e in data["edges"]]
+
+    def human(d):
+        order = {"broken": 0, "undeclared": 1, "unknown": 2, "idle": 3, "ok": 4}
+        names = {"broken": "끊김", "undeclared": "미등록", "unknown": "확인 불가", "idle": "유휴", "ok": "정상"}
+        for e in sorted(d["edges"], key=lambda e: (order.get(e["state"], 9), e["src"])):
+            print(f"  [{names.get(e['state'], e['state'])}] {e['src']} → {e['dst']}  {e.get('reason', '')}")
+        for s in d["suggestions"]:
+            print(f"  [제안] {s['src']} → {s['target']}  ({s['from_file']})")
+
+    _out(data, a.json, human)
+    return 2 if "broken" in states else 1 if "undeclared" in states else 0
+
+
 def cmd_validate(a) -> int:
     from .inventory import check_inventory
     d = Path(a.inventory) if a.inventory else paths.app_dir() / "inventory"
@@ -138,6 +154,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--failed", action="store_true", help="경고·장애만")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("links", help="연결 점검(WEB→WAS→DB)")
+    s.add_argument("--now", action="store_true", help="지금 연결 점검을 실행")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_links)
 
     s = sub.add_parser("validate", help="인벤토리 검사 (serve 없이 동작)")
     s.add_argument("--inventory")

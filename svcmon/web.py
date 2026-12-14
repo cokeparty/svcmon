@@ -50,6 +50,13 @@ class App:
         self.inv_errors: list[str] = []
         self.check_lock = threading.Lock()
         self.last_prune = 0.0
+        self.last_links: dict | None = None
+        if demo:
+            from .demo import DemoProbe
+            self.probe_mod = DemoProbe(self.app_dir / "demo" / "outputs")
+        else:
+            from . import probe
+            self.probe_mod = probe
         self.reload_inventory()
         self._auto_unlock()
 
@@ -120,7 +127,14 @@ class App:
     def run_light_now(self) -> dict:
         self.need_unlocked()
         with self.check_lock:
-            return run_light(self.inv, self.executor, self.store, self.checks_dir)
+            return run_light(self.inv, self.executor, self.store, self.checks_dir, self.probe_mod)
+
+    def run_links_now(self) -> dict:
+        from .links import run_links
+        self.need_unlocked()
+        with self.check_lock:
+            self.last_links = run_links(self.inv, self.executor, self.store, self.checks_dir, self.probe_mod)
+        return self.last_links
 
 
 # ---------- 라우트 ----------
@@ -173,6 +187,21 @@ def _status(app, body, q, m):
 @route("POST", "/api/status/run")
 def _status_run(app, body, q, m):
     return app.run_light_now()
+
+
+@route("GET", "/api/links")
+def _links(app, body, q, m):
+    nodes = set(app.inv.services) | set(app.inv.devices) if app.inv else set()
+    rows = app.store.latest("edge")
+    edges = [{**v["detail"], "ts": v["ts"]} for v in rows.values()
+             if v["detail"].get("dst") in nodes and (v["detail"].get("src") in nodes or v["detail"].get("src", "").startswith("host:"))]
+    ts = max([e["ts"] for e in edges], default=None)
+    return {"ts": ts, "edges": edges, "suggestions": (app.last_links or {}).get("suggestions", [])}
+
+
+@route("POST", "/api/links/run")
+def _links_run(app, body, q, m):
+    return app.run_links_now()
 
 
 @route("GET", "/api/events")

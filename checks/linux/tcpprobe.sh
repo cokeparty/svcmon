@@ -1,0 +1,19 @@
+# os: linux
+# 이 서버에서 목적지로 TCP 접속 시험. 입력: TARGETS='ip:port ip:port'
+LC_ALL=C; export LC_ALL
+main() {
+  for t in ${TARGETS:-}; do
+    h=${t%:*}; p=${t##*:}
+    if command -v timeout >/dev/null 2>&1; then
+      e=`timeout 3 bash -c "</dev/tcp/$h/$p" 2>&1`; rc=$?
+    else
+      e=`bash -c "</dev/tcp/$h/$p" 2>&1`; rc=$?
+    fi
+    if [ $rc -eq 0 ]; then r=ok
+    elif [ $rc -eq 124 ]; then r=timeout
+    else case "$e" in *refused*) r=refused ;; *timed*|*"No route"*) r=timeout ;; *) r=error ;; esac
+    fi
+    printf 'tcp\t%s\t%s\t%s\n' "$h" "$p" "$r"
+  done
+}
+[ -n "$SVCMON_NO_MAIN" ] || main

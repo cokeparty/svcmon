@@ -24,7 +24,7 @@ def posix(p) -> str:
 
 def run_script_with_fakes(script: str, fixdir, fakes: dict[str, str], env: dict | None = None) -> str:
     defs = "; ".join(f"{fn}() {{ cat '{posix(fixdir / f)}'; }}" for fn, f in fakes.items())
-    cmd = f". '{posix(ROOT / script)}'; {defs}; main"
+    cmd = f". '{posix(ROOT / script)}'; " + (f"{defs}; " if defs else "") + "main"
     out = subprocess.run([BASH, "-c", cmd], capture_output=True, env={**os.environ, "SVCMON_NO_MAIN": "1", **(env or {})})
     assert out.returncode == 0, out.stderr.decode("utf-8", "replace")
     return out.stdout.decode("utf-8", "replace")
@@ -46,6 +46,27 @@ def test_collect_script_with_raw_fixtures(osdir):
         assert c.listens == {8080, 22, 443}
         assert c.addrs == {"10.1.2.31"}
         assert [p.pid for p in c.procs if p.stat.startswith("Z")] == [3001]
+
+
+def test_conns_scripts():
+    lin = parse_records(run_script_with_fakes("checks/linux/conns.sh", FIX / "raw" / "linux",
+                                              {"_est": "ss_est.txt", "_addr": "ip_addr.txt"}))
+    assert ("10.1.2.31", 51234, "10.1.2.11", 8080) in lin.conns and lin.addrs == {"10.1.2.31"}
+    sol = parse_records(run_script_with_fakes("checks/solaris/conns.sh", FIX / "raw" / "solaris",
+                                              {"_netstat": "netstat.txt", "_ifconfig": "ifconfig.txt"}))
+    assert sol.conns == [("10.1.2.11", 45678, "10.1.3.21", 8629), ("10.1.2.11", 8080, "10.1.2.31", 51234)]
+    assert sol.bad_lines == 0
+
+
+def test_readconf_reads_files_and_dirs(tmp_path):
+    (tmp_path / "conf.d").mkdir()
+    (tmp_path / "conf.d" / "a.conf").write_text("server 10.1.2.11:8080;\n", newline="\n")
+    (tmp_path / "main.conf").write_text("x\ty\n", newline="\n")
+    out = run_script_with_fakes("checks/common/readconf.sh", tmp_path, {},
+                                env={"FILES": f"{posix(tmp_path / 'main.conf')} {posix(tmp_path / 'conf.d')} /no/such"})
+    files = parse_records(out).files
+    assert files[posix(tmp_path / "conf.d") + "/a.conf"] == "server 10.1.2.11:8080;\n"
+    assert files[posix(tmp_path / "main.conf")] == "x\ty\n"
 
 
 def test_collect_health_without_curl_reports_nocurl(tmp_path):

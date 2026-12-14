@@ -1,0 +1,6 @@
+<Context>
+  <Resource name="jdbc/minwon" auth="Container" type="javax.sql.DataSource"
+            driverClassName="com.tmax.tibero.jdbc.TbDriver"
+            url="jdbc:tibero:thin:@10.1.3.21:8629:TIBERO"
+            username="minwon" password="secret" maxTotal="50"/>
+</Context>

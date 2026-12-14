@@ -125,6 +125,17 @@ def test_unknown_route(app):
     assert handle(app, "GET", "/api/nope", H, b"")[0] == 404
 
 
+def test_links_endpoints(demo_app):
+    rep = handle(demo_app, "POST", "/api/links/run", H, b"{}")[1]
+    states = {(e["src"], e["dst"]): e["state"] for e in rep["edges"]}
+    assert states[("was02-portal", "db01-tibero")] == "broken"
+    assert states[("host:was01", "db11-pg")] == "undeclared"  # 선언한 서비스가 없으면 출발지는 서버 노드
+    assert states[("web02-nginx", "was02-portal")] == "idle"
+    got = handle(demo_app, "GET", "/api/links", H, b"")[1]
+    assert len(got["edges"]) == len(rep["edges"])
+    assert any(s["target"] == "was11-hr" for s in got["suggestions"])
+
+
 def test_demo_status(demo_app):
     rep = handle(demo_app, "POST", "/api/status/run", H, b"{}")[1]
     assert rep["summary"]["warn"] >= 1 and rep["summary"]["fail"] >= 1

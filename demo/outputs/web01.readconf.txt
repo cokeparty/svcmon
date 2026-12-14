@@ -1,0 +1,6 @@
+file	/etc/nginx/conf.d/portal.conf
+line	upstream portal {
+line	  server 10.10.2.21:8080;
+line	  server 10.10.2.22:8080;
+line	}
+line	location /hr/ { proxy_pass http://10.10.2.41:8000; }

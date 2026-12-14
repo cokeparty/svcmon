@@ -1,0 +1,14 @@
+{
+ "tcp": {
+  "*": "ok"
+ },
+ "http": {
+  "*": 200
+ },
+ "tls_days": {},
+ "resolve": {
+  "minwon.demo.local": [
+   "10.10.0.10"
+  ]
+ }
+}

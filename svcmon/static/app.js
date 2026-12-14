@@ -246,8 +246,90 @@ $('#master-form').addEventListener('submit', async (e) => {
   } catch (err) { $('#master-msg').textContent = err.message; }
 });
 
+// ---------- 연결 지도 ----------
+const EDGE_TEXT = { ok: '정상', broken: '끊김', idle: '유휴(선언됐지만 연결 없음)', undeclared: '미등록 연결', unknown: '확인 불가' };
+const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let cy = null;
+VIEWS.links = async () => {
+  const [lk, st] = await Promise.all([api('GET', '/api/links'), api('GET', '/api/status')]);
+  $('#links-ts').textContent = lk.ts ? `마지막 연결 점검 ${fmtTime(lk.ts)}` : '아직 연결 점검을 하지 않았습니다';
+  const color = { ok: cssVar('--ok'), broken: cssVar('--fail'), idle: cssVar('--unknown'), undeclared: cssVar('--accent'), unknown: cssVar('--unknown') };
+  const nodeBg = { ok: cssVar('--ok-bg'), warn: cssVar('--warn-bg'), fail: cssVar('--fail-bg'), unknown: cssVar('--unknown-bg') };
+  const nodeLine = { ok: cssVar('--ok'), warn: cssVar('--warn'), fail: cssVar('--fail'), unknown: cssVar('--unknown') };
+  $('#links-legend').innerHTML = ['ok', 'broken', 'idle', 'undeclared', 'unknown'].map((s) =>
+    `<span><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke="${esc(color[s])}" stroke-width="3" ${['idle', 'undeclared'].includes(s) ? 'stroke-dasharray="5 4"' : ''}/></svg> ${esc(EDGE_TEXT[s])}</span>`).join('');
+
+  const ids = new Set();
+  lk.edges.forEach((e) => { ids.add(e.src); ids.add(e.dst); });
+  const nodes = [...ids].map((id) => {
+    const s = st.services[id];
+    const kind = id.startsWith('host:') ? 'host' : s ? 'service' : 'device';
+    const stat = s ? s.status : 'unknown';
+    return { data: { id, label: id.replace('host:', '서버 '), kind, bg: kind === 'service' ? nodeBg[stat] || nodeBg.unknown : cssVar('--surface'),
+      line: kind === 'service' ? nodeLine[stat] || nodeLine.unknown : cssVar('--muted') } };
+  });
+  const edges = lk.edges.map((e) => ({ data: { id: `${e.src}>${e.dst}`, source: e.src, target: e.dst, state: e.state,
+    color: color[e.state] || color.unknown, label: e.state === 'broken' ? e.reason.split(':')[0] : '' } }));
+
+  if (cy) cy.destroy();
+  $('#links-graph').innerHTML = lk.edges.length ? '' : '<p class="muted" style="padding:16px">연결 점검 결과가 없습니다. 연결 점검 실행을 누르세요.</p>';
+  if (!lk.edges.length) { cy = null; } else {
+    // 들어오는 선이 없는 노드부터 몇 단계 떨어졌는지로 열을 정해 왼쪽→오른쪽(WAF→L4→WEB→WAS→DB)으로 놓는다
+    const depth = {};
+    const incoming = new Set(lk.edges.map((e) => e.dst));
+    let frontier = [...ids].filter((id) => !incoming.has(id));
+    frontier.forEach((id) => { depth[id] = 0; });
+    for (let d = 1; frontier.length && d < 20; d++) {
+      const next = [];
+      for (const e of lk.edges) if (frontier.includes(e.src) && (depth[e.dst] ?? -1) < d) { depth[e.dst] = d; next.push(e.dst); }
+      frontier = [...new Set(next)];
+    }
+    // 서비스는 종류로 열을 고정(WEB 2, WAS 3, DB 4), 장비는 그래프 깊이, 서버 노드는 WAS 열
+    const TIER = { nginx: 2, apache: 2, iis: 2, tomcat: 3, python: 3, postgres: 4, oracle: 4, tibero: 4 };
+    const tier = (id) => id.startsWith('host:') ? 3 : (st.services[id] ? TIER[st.services[id].type] : undefined) ?? Math.min(depth[id] ?? 0, 1);
+    const cols = {};
+    [...ids].sort().forEach((id) => { (cols[tier(id)] ||= []).push(id); });
+    const pos = {};
+    const used = Object.keys(cols).map(Number).sort((a, b) => a - b); // 빈 열은 건너뛴다
+    used.forEach((d, col) => cols[d].forEach((id, i) => { pos[id] = { x: col * 210, y: (i - (cols[d].length - 1) / 2) * 70 }; }));
+    cy = cytoscape({
+      container: $('#links-graph'), elements: [...nodes, ...edges], wheelSensitivity: 0.2,
+      layout: { name: 'preset', positions: (n) => pos[n.id()], fit: true, padding: 30 },
+      style: [
+        { selector: 'node', style: { label: 'data(label)', 'font-size': 12, color: cssVar('--ink'), 'text-valign': 'center', 'text-halign': 'center',
+          'background-color': 'data(bg)', 'border-color': 'data(line)', 'border-width': 2, shape: 'round-rectangle', width: 'label', height: 30, padding: 10,
+          'font-family': getComputedStyle(document.body).fontFamily } },
+        { selector: 'node[kind = "device"]', style: { shape: 'diamond', height: 46, 'border-style': 'double', 'border-width': 3 } },
+        { selector: 'node[kind = "host"]', style: { 'border-style': 'dashed' } },
+        { selector: 'edge', style: { width: 2.5, 'line-color': 'data(color)', 'target-arrow-color': 'data(color)', 'target-arrow-shape': 'triangle',
+          'curve-style': 'bezier', label: 'data(label)', 'font-size': 11, color: cssVar('--fail'), 'text-background-color': cssVar('--surface'),
+          'text-background-opacity': 1, 'text-background-padding': 2 } },
+        { selector: 'edge[state = "broken"]', style: { width: 4 } },
+        { selector: 'edge[state = "idle"], edge[state = "undeclared"]', style: { 'line-style': 'dashed' } },
+      ],
+    });
+    cy.on('tap', 'edge', (ev) => {
+      const e = lk.edges.find((x) => `${x.src}>${x.dst}` === ev.target.id());
+      openDrawer(`<h3>${esc(e.src)} → ${esc(e.dst)}</h3><p><span class="badge ${e.state === 'broken' ? 'fail' : e.state === 'ok' ? 'ok' : 'unknown'}">${esc(EDGE_TEXT[e.state])}</span></p>
+        <dl><dt>인벤토리</dt><dd>${e.declared ? '선언됨' : '없음'}</dd><dt>실제 연결</dt><dd>${e.observed ? '보임' : '안 보임'}</dd>
+        <dt>접속 시험</dt><dd>${esc({ ok: '성공', refused: '거부', timeout: '타임아웃', error: '오류', skipped: '하지 않음' }[e.probe] || e.probe)}</dd>
+        <dt>판정</dt><dd>${esc(e.reason || '-')}</dd></dl>`);
+    });
+  }
+  $('#links-suggest').innerHTML = lk.suggestions.length ? `<h3 style="margin:18px 0 8px">설정 파일에서 찾은 연결 제안</h3>
+    <table class="grid"><thead><tr><th>출발</th><th>목적지</th><th>근거 파일</th></tr></thead><tbody>${lk.suggestions.map((s) =>
+      `<tr><td>${esc(s.src)}</td><td>${esc(s.target)}${s.unknown ? ' <span class="muted">(인벤토리에 없음)</span>' : ''}</td><td>${esc(s.from_file)}</td></tr>`).join('')}</tbody></table>
+    <p class="muted">맞으면 services.yaml의 connects_to에 추가하세요.</p>` : '';
+};
+$('#links-run').addEventListener('click', async (e) => {
+  const b = e.target;
+  b.disabled = true; b.textContent = '점검 중…';
+  try { await api('POST', '/api/links/run', {}); await VIEWS.links(); }
+  catch (err) { if (!(err instanceof Locked)) alert(err.message); }
+  finally { b.disabled = false; b.textContent = '연결 점검 실행'; }
+});
+
 // 이후 작업에서 채우는 화면
-VIEWS.links = async () => {};
 VIEWS.diagnose = async () => {};
 VIEWS.requests = async () => {};
 VIEWS.audit = async () => {};
