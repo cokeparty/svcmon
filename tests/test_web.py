@@ -177,6 +177,18 @@ def test_act_endpoint_and_scheduler_never_acts(unlocked_app):
     assert handle(unlocked_app, "POST", "/api/act", H, j({"action": "nope", "service": "was01-portal"}))[0] == 404
 
 
+def test_discover_and_diff_endpoints(unlocked_app):
+    from fakes import rec
+    unlocked_app.executor = FakeExecutor(ALL_OK, by_script={("was01", "owners"): rec(("owner", 8080, 2101))})
+    r = handle(unlocked_app, "POST", "/api/discover", H, j({"hosts": ["was01"]}))[1]
+    assert r["drafts"][0]["type"] == "tomcat" and r["diff"]["only_on_server"] == []
+    assert (unlocked_app.inv_dir / "discovered.yaml").is_file()
+    (unlocked_app.inv_dir / "imported.yaml").write_text("hosts:\n - {name: web09, ip: 10.1.2.39, os: linux}\n", encoding="utf-8")
+    d = handle(unlocked_app, "GET", "/api/inventory-diff", H, b"")[1]
+    assert d["only_in_list"] == ["web09"]
+    assert handle(unlocked_app, "POST", "/api/discover", H, j({"hosts": ["nohost"]}))[0] == 400
+
+
 def test_demo_status(demo_app):
     rep = handle(demo_app, "POST", "/api/status/run", H, b"{}")[1]
     assert rep["summary"]["warn"] >= 1 and rep["summary"]["fail"] >= 1

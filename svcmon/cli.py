@@ -168,6 +168,56 @@ def cmd_act(a) -> int:
     return {"done": 0, "noop": 0, "pending": 1}.get(r["status"], 2)
 
 
+def _print_diff(d: dict) -> None:
+    for n in d["only_in_list"]:
+        print(f"  [목록에만 있음] {n}")
+    for s in d["only_on_server"]:
+        print(f"  [서버에만 있음] {s['host']} {s['type']} {s.get('home') or ''} 포트 {s.get('ports')}")
+    for x in d["mismatched"]:
+        print(f"  [정보 다름] {x['host']} {x['field']}: 목록 {x['list']} / 인벤토리 {x['inventory']}")
+    if not any(d.values()):
+        print("  차이 없음")
+
+
+def cmd_discover(a) -> int:
+    hosts = [h.strip() for h in a.hosts.split(",")] if a.hosts else None
+    r = api("POST", "/api/discover", {"hosts": hosts, "pfiles": a.pfiles})
+
+    def human(d):
+        print(f"서비스 {len(d['drafts'])}개를 찾아 inventory/discovered.yaml에 초안으로 썼습니다.")
+        _print_diff(d["diff"])
+
+    _out(r, a.json, human)
+    return 1 if any(r["diff"].values()) else 0
+
+
+def cmd_import_excel(a) -> int:
+    from ruamel.yaml import YAML
+
+    from .discover import diff, import_excel, write_drafts
+    from .inventory import InventoryError, load_inventory
+    inv_dir = Path(a.inventory) if a.inventory else paths.app_dir() / "inventory"
+    mapping = YAML(typ="safe").load(Path(a.map).read_text(encoding="utf-8"))
+    try:
+        rows = import_excel(Path(a.file), mapping, a.sheet)
+    except KeyError as e:
+        raise CliError(str(e).strip("'\""))
+    inv_dir.mkdir(parents=True, exist_ok=True)
+    write_drafts(inv_dir / "imported.yaml", "hosts", rows)
+    try:
+        d = diff(load_inventory(inv_dir), [], rows)
+    except InventoryError:
+        d = {"only_in_list": [r["name"] for r in rows], "only_on_server": [], "mismatched": []}
+    data = {"rows": len(rows), "diff": d}
+
+    def human(x):
+        print(f"{x['rows']}개 서버를 {inv_dir / 'imported.yaml'}에 초안으로 썼습니다.")
+        _print_diff(x["diff"])
+
+    _out(data, a.json, human)
+    return 1 if any(d.values()) else 0
+
+
 def cmd_validate(a) -> int:
     from .inventory import check_inventory
     d = Path(a.inventory) if a.inventory else paths.app_dir() / "inventory"
@@ -259,6 +309,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("service")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_act)
+
+    s = sub.add_parser("discover", help="서버에 떠 있는 미들웨어를 찾아 초안(discovered.yaml) 작성")
+    s.add_argument("--hosts", help="서버 이름, 쉼표 구분 (없으면 전체)")
+    s.add_argument("--pfiles", action="store_true", help="lsof 없는 Solaris에서 pfiles 사용(대상 프로세스가 잠깐 멈춤)")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_discover)
+
+    s = sub.add_parser("import-excel", help="엑셀 자산 목록을 초안(imported.yaml)으로 (serve 없이 동작)")
+    s.add_argument("file")
+    s.add_argument("--map", required=True, help="열 매핑 YAML (예: name: 서버명)")
+    s.add_argument("--sheet")
+    s.add_argument("--inventory")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_import_excel)
 
     s = sub.add_parser("validate", help="인벤토리 검사 (serve 없이 동작)")
     s.add_argument("--inventory")

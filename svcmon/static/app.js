@@ -152,6 +152,30 @@ $('#status-run').addEventListener('click', async (e) => {
   finally { b.disabled = false; b.textContent = '지금 점검'; }
 });
 
+// ---------- 목록 차이(자산 목록·자동 탐색·인벤토리) ----------
+function diffHtml(d) {
+  const li = (arr, f) => arr.length ? `<ul>${arr.map((x) => `<li>${f(x)}</li>`).join('')}</ul>` : '<p class="muted">없음</p>';
+  return `<div class="sect"><h3>자산 목록에만 있는 서버</h3>${li(d.only_in_list, esc)}</div>
+    <div class="sect"><h3>서버에만 있는 서비스</h3>${li(d.only_on_server, (s) => `${esc(s.host)} ${esc(s.type)} ${esc(s.home || '')} 포트 ${esc((s.ports || []).join(', '))}`)}</div>
+    <div class="sect"><h3>정보가 다른 서버</h3>${li(d.mismatched, (x) => `${esc(x.host)} ${esc(x.field)}: 목록 ${esc(x.list)} / 인벤토리 ${esc(x.inventory)}`)}</div>`;
+}
+$('#diff-open').addEventListener('click', async () => {
+  try {
+    const d = await api('GET', '/api/inventory-diff');
+    openDrawer(`<h3>목록 차이</h3><p class="muted">엑셀 가져오기(svcmon import-excel)와 서버 탐색 결과를 인벤토리와 비교합니다. 반영은 YAML을 고쳐서 합니다.</p>
+      <button id="disc-run">서버 탐색 실행</button><p class="note" id="disc-msg"></p><div id="diff-body">${diffHtml(d)}</div>`);
+    $('#disc-run').addEventListener('click', async (e) => {
+      e.target.disabled = true; $('#disc-msg').textContent = '서버마다 떠 있는 미들웨어를 찾고 있습니다…';
+      try {
+        const r = await api('POST', '/api/discover', {});
+        $('#disc-msg').textContent = `서비스 ${r.drafts.length}개를 찾아 inventory/discovered.yaml에 초안으로 썼습니다.`;
+        $('#diff-body').innerHTML = diffHtml(r.diff);
+      } catch (err) { $('#disc-msg').textContent = err.message; }
+      finally { e.target.disabled = false; }
+    });
+  } catch (err) { if (!(err instanceof Locked)) alert(err.message); }
+});
+
 // ---------- 상세 서랍 ----------
 function openDrawer(html) {
   $('#drawer-body').innerHTML = html;

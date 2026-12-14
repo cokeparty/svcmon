@@ -279,6 +279,38 @@ def _audit(app, body, q, m):
     return {"rows": app.store.audit_rows(int(q.get("limit", 200)))}
 
 
+def _read_draft(path: Path, key: str) -> list[dict]:
+    from ruamel.yaml import YAML
+    if not path.is_file():
+        return []
+    try:
+        return list((YAML(typ="safe").load(path.read_text(encoding="utf-8")) or {}).get(key) or [])
+    except Exception:
+        return []
+
+
+@route("POST", "/api/discover")
+def _discover(app, body, q, m):
+    from .discover import diff, discover, write_drafts
+    app.need_unlocked()
+    hosts = body.get("hosts") or list(app.inv.hosts)
+    if not isinstance(hosts, list) or any(h not in app.inv.hosts for h in hosts):
+        raise ApiError(400, "인벤토리에 없는 서버가 있습니다")
+    drafts = discover(app.inv, app.executor, app.checks_dir, hosts, pfiles=bool(body.get("pfiles")))
+    write_drafts(app.inv_dir / "discovered.yaml", "services", drafts)
+    app.store.audit("web", "discover", "", hosts, f"서비스 {len(drafts)}개 탐색" + (" (pfiles)" if body.get("pfiles") else ""))
+    return {"drafts": drafts, "diff": diff(app.inv, drafts, _read_draft(app.inv_dir / "imported.yaml", "hosts"))}
+
+
+@route("GET", "/api/inventory-diff")
+def _inv_diff(app, body, q, m):
+    from .discover import diff
+    if app.inv is None:
+        raise ApiError(409, "인벤토리 오류를 먼저 고치세요")
+    return diff(app.inv, _read_draft(app.inv_dir / "discovered.yaml", "services"),
+                _read_draft(app.inv_dir / "imported.yaml", "hosts"))
+
+
 @route("GET", "/api/domains")
 def _domains(app, body, q, m):
     last = app.store.latest("diagnose")

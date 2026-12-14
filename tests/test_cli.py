@@ -59,6 +59,22 @@ def test_act_cli(monkeypatch, capsys):
     assert "승인 대기 #3" in capsys.readouterr().out
 
 
+def test_import_excel_cli_writes_draft(tmp_path, capsys):
+    import openpyxl
+    from conftest import copy_tree
+    copy_tree(FIX / "inv_ok", tmp_path / "inv")
+    wb = openpyxl.Workbook()
+    for r in (["서버명", "IP", "OS"], ["was01", "10.1.2.99", "SunOS"], ["web09", "10.1.2.39", "RHEL 8"]):
+        wb.active.append(r)
+    wb.save(tmp_path / "a.xlsx")
+    (tmp_path / "map.yaml").write_text("name: 서버명\nip: IP\nos: OS\n", encoding="utf-8")
+    assert cli.main(["import-excel", str(tmp_path / "a.xlsx"), "--map", str(tmp_path / "map.yaml"),
+                     "--inventory", str(tmp_path / "inv")]) == 1
+    out = capsys.readouterr().out
+    assert "web09" in out and "10.1.2.99" in out
+    assert "web09" in (tmp_path / "inv" / "imported.yaml").read_text(encoding="utf-8")
+
+
 def test_serve_not_running(monkeypatch, capsys):
     monkeypatch.setattr(cli, "api", raise_conn_refused)
     assert cli.main(["status"]) == 3 and "svcmon serve" in capsys.readouterr().err

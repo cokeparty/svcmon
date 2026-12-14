@@ -17,6 +17,18 @@ main() {
     done
     if [ -n "$L" ]; then
       $L -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { a=$(NF-1); n=split(a, p, ":"); printf "owner\t%s\t%s\n", p[n], $2 }'
+    elif [ "${USE_PFILES:-}" = "1" ]; then
+      # 사람이 discover --pfiles로 명시했을 때만: 미들웨어 프로세스에 한해 pfiles(잠깐 멈춤)로 LISTEN 소켓을 찾는다
+      ps -eo pid=,comm= 2>/dev/null | awk '$2 ~ /(java|tbsvr|nginx|httpd|postgres|tnslsnr|gunicorn|uwsgi)$/ { print $1 }' |
+      while read pid; do
+        pfiles "$pid" 2>/dev/null | awk -v pid="$pid" '
+          function flush() { if (sock && port != "" && !peer) printf "owner\t%s\t%s\n", port, pid; sock = 0; port = ""; peer = 0 }
+          /^ *[0-9]+: S_IFSOCK/ { flush(); sock = 1; next }
+          /^ *[0-9]+: / { flush(); next }
+          sock && /sockname: AF_INET/ { port = $NF }
+          sock && /peername:/ { peer = 1 }
+          END { flush() }'
+      done
     else
       echo owner_unavailable
     fi
