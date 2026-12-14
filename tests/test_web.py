@@ -1,0 +1,130 @@
+import json
+
+import pytest
+
+from conftest import CHECKS, FIX, ROOT, copy_tree
+from fakes import ALL_OK, FakeExecutor
+from svcmon.web import App, handle, scheduler_tick
+
+H = {"Host": "127.0.0.1:8700", "X-Svcmon": "1", "Content-Type": "application/json"}
+
+
+def j(d) -> bytes:
+    return json.dumps(d).encode()
+
+
+@pytest.fixture
+def app(tmp_path):
+    copy_tree(FIX / "inv_ok", tmp_path / "inventory")
+    return App(tmp_path, checks_dir=CHECKS)
+
+
+@pytest.fixture
+def unlocked_app(app):
+    assert handle(app, "POST", "/api/setup", H, j({"password": "m"}))[0] == 200
+    app.executor = FakeExecutor(ALL_OK)
+    return app
+
+
+@pytest.fixture
+def demo_app(tmp_path):
+    a = App(ROOT, demo=True, data_dir=tmp_path)
+    handle(a, "POST", "/api/setup", H, j({"password": "demo"}))
+    return a
+
+
+def test_post_requires_header_and_host(app):
+    assert handle(app, "POST", "/api/unlock", {"Host": "127.0.0.1:8700"}, b"{}")[0] == 403
+    assert handle(app, "POST", "/api/unlock", {**H, "Host": "evil.com"}, b"{}")[0] == 403
+    assert handle(app, "GET", "/api/state", {"Host": "evil.com:8700"}, b"")[0] == 403
+    assert handle(app, "GET", "/api/state", {"Host": "localhost:8700"}, b"")[0] == 200
+
+
+def test_setup_unlock_flow(app):
+    assert handle(app, "GET", "/api/state", H, b"")[1]["first_run"] is True
+    assert handle(app, "POST", "/api/setup", H, j({"password": "m"}))[0] == 200
+    assert handle(app, "POST", "/api/setup", H, j({"password": "x"}))[0] == 409
+    app.vault = None
+    assert handle(app, "GET", "/api/state", H, b"")[1]["locked"] is True
+    assert handle(app, "POST", "/api/unlock", H, j({"password": "x"}))[0] == 401
+    assert handle(app, "POST", "/api/unlock", H, j({"password": "m", "remember": False}))[0] == 200
+    assert handle(app, "GET", "/api/state", H, b"")[1]["locked"] is False
+
+
+def test_remember_auto_unlocks(app, tmp_path):
+    handle(app, "POST", "/api/setup", H, j({"password": "m"}))
+    handle(app, "POST", "/api/unlock", H, j({"password": "m", "remember": True}))
+    again = App(tmp_path, checks_dir=CHECKS)
+    assert again.vault is not None
+    handle(again, "POST", "/api/unlock", H, j({"password": "m", "remember": False}))
+    assert App(tmp_path, checks_dir=CHECKS).vault is None
+
+
+def test_locked_blocks_checks(app):
+    assert handle(app, "POST", "/api/status/run", H, b"{}")[0] == 423
+    assert scheduler_tick(app) is None
+
+
+def test_status_run_and_get(unlocked_app):
+    st, rep, _ = handle(unlocked_app, "POST", "/api/status/run", H, b"{}")
+    assert st == 200 and rep["summary"]["ok"] == 4
+    got = handle(unlocked_app, "GET", "/api/status", H, b"")[1]
+    assert got["summary"] == rep["summary"] and "was01-portal" in got["services"]
+
+
+def test_credentials_never_returned(unlocked_app):
+    handle(unlocked_app, "POST", "/api/credentials", H, j({"name": "ops-ssh", "user": "hong", "password": "pw-zz"}))
+    body = handle(unlocked_app, "GET", "/api/credentials", H, b"")[1]
+    text = json.dumps(body)
+    assert "pw-zz" not in text and '"refs"' in text
+    item = next(i for i in body["items"] if i["name"] == "ops-ssh")
+    assert item["refs"] == 3 and item["has_password"]
+    assert set(body["missing_names"]) == {"sol-ssh", "tibero-ro"}
+
+
+def test_credentials_keep_password_when_blank(unlocked_app):
+    handle(unlocked_app, "POST", "/api/credentials", H, j({"name": "ops-ssh", "user": "hong", "password": "pw1"}))
+    handle(unlocked_app, "POST", "/api/credentials", H, j({"name": "ops-ssh", "user": "kim", "password": ""}))
+    c = unlocked_app.vault.get("ops-ssh")
+    assert c.user == "kim" and c.password == "pw1"
+
+
+def test_credentials_test_endpoint(unlocked_app):
+    unlocked_app.executor = FakeExecutor({"web01": "ok\n"})
+    handle(unlocked_app, "POST", "/api/credentials", H, j({"name": "ops-ssh", "user": "u", "password": "p"}))
+    st, body, _ = handle(unlocked_app, "POST", "/api/credentials/test", H, j({"name": "ops-ssh"}))
+    assert st == 200 and body["results"]["web01"] == "ok" and len(body["results"]) == 3
+
+
+def test_master_change(unlocked_app):
+    assert handle(unlocked_app, "POST", "/api/master", H, j({"old": "x", "new": "n"}))[0] == 401
+    assert handle(unlocked_app, "POST", "/api/master", H, j({"old": "m", "new": "n"}))[0] == 200
+    assert unlocked_app.vault.check_master("n")
+
+
+def test_memo_writes_yaml(unlocked_app):
+    st = handle(unlocked_app, "POST", "/api/memo", H,
+                j({"kind": "services", "id": "was01-portal", "field": "purpose", "value": "새 용도"}))[0]
+    assert st == 200
+    assert "새 용도" in (unlocked_app.inv_dir / "services.yaml").read_text(encoding="utf-8")
+    assert unlocked_app.inv.services["was01-portal"].purpose == "새 용도"
+
+
+def test_hostkey_accept(unlocked_app):
+    assert handle(unlocked_app, "POST", "/api/hostkey/accept", H, j({"host": "was01"}))[0] == 200
+    assert unlocked_app.executor.accepted == ["was01"]
+
+
+def test_scheduler_tick_audits_sweep(unlocked_app):
+    rep = scheduler_tick(unlocked_app)
+    assert rep["summary"]["ok"] == 4
+    assert unlocked_app.store.audit_rows()[-1]["what"] == "sweep"
+
+
+def test_unknown_route(app):
+    assert handle(app, "GET", "/api/nope", H, b"")[0] == 404
+
+
+def test_demo_status(demo_app):
+    rep = handle(demo_app, "POST", "/api/status/run", H, b"{}")[1]
+    assert rep["summary"]["warn"] >= 1 and rep["summary"]["fail"] >= 1

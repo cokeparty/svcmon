@@ -1,0 +1,370 @@
+"""웹 API·정적 화면·5분 스케줄러. 127.0.0.1에서만 연다."""
+from __future__ import annotations
+
+import json
+import mimetypes
+import re
+import threading
+import time
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from . import dpapi, paths
+from .inventory import ID_RE, check_inventory, load_inventory, set_text
+from .light import run_light
+from .scripts import Script, render
+from .store import Store
+from .vault import Credential, Vault, VaultCorrupt, WrongPassword
+
+ALLOWED_HOSTS = {"127.0.0.1:8700", "localhost:8700"}
+SWEEP_SECONDS = 300
+MAX_BODY = 10 * 1024 * 1024
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, msg: str):
+        super().__init__(msg)
+        self.status = status
+
+
+class App:
+    def __init__(self, app_dir: Path, demo: bool = False, data_dir: Path | None = None,
+                 checks_dir: Path | None = None, port: int = 8700):
+        self.app_dir = Path(app_dir)
+        self.demo = demo
+        base = self.app_dir / "demo" if demo else self.app_dir
+        self.inv_dir = base / "inventory"
+        self.data_dir = Path(data_dir) if data_dir else self.app_dir / "data"
+        self.checks_dir = Path(checks_dir) if checks_dir else self.app_dir / "checks"
+        self.actions_dir = self.app_dir / "actions"
+        prefix = "demo-" if demo else ""
+        self.vault_path = self.data_dir / f"{prefix}vault.enc"
+        self.local_key = self.data_dir / f"{prefix}local.key"
+        self.store = Store(self.data_dir / f"{prefix}svcmon.db", self.app_dir / "logs" / f"{prefix}audit.log")
+        self.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        self.vault: Vault | None = None
+        self.executor = None
+        self.inv = None
+        self.inv_errors: list[str] = []
+        self.check_lock = threading.Lock()
+        self.last_prune = 0.0
+        self.reload_inventory()
+        self._auto_unlock()
+
+    # 상태
+    @property
+    def locked(self) -> bool:
+        return self.vault is None
+
+    def reload_inventory(self) -> list[str]:
+        self.inv_errors = check_inventory(self.inv_dir) if self.inv_dir.is_dir() else [f"인벤토리 폴더 없음: {self.inv_dir}"]
+        if not self.inv_errors:
+            self.inv = load_inventory(self.inv_dir)
+            if self.vault is not None:
+                self._make_executor()
+        return self.inv_errors
+
+    def _make_executor(self) -> None:
+        if self.inv is None:
+            return
+        if self.demo:
+            from .demo import DemoExecutor
+            self.executor = DemoExecutor(self.app_dir / "demo" / "outputs")
+        else:
+            from .ssh import Executor
+            self.executor = Executor(self.inv, self.vault, known_hosts=self.data_dir / "known_hosts")
+
+    def _auto_unlock(self) -> None:
+        if self.local_key.is_file() and self.vault_path.is_file():
+            try:
+                self.vault = Vault.open_with_key(self.vault_path, dpapi.unprotect(self.local_key.read_bytes()))
+                self._make_executor()
+            except (OSError, WrongPassword, VaultCorrupt):
+                self.vault = None
+
+    def setup(self, master: str) -> None:
+        if self.vault_path.exists():
+            raise ApiError(409, "금고가 이미 있습니다")
+        if not master:
+            raise ApiError(400, "마스터 비밀번호를 입력하세요")
+        self.vault = Vault.create(self.vault_path, master)
+        self._make_executor()
+
+    def unlock(self, master: str, remember: bool) -> None:
+        if not self.vault_path.exists():
+            raise ApiError(404, "금고가 없습니다. 먼저 마스터 비밀번호를 정하세요")
+        try:
+            self.vault = Vault.open(self.vault_path, master)
+        except WrongPassword:
+            raise ApiError(401, "마스터 비밀번호가 틀렸습니다")
+        except VaultCorrupt as e:
+            raise ApiError(500, f"금고 파일이 손상됐습니다: {e}")
+        self._remember(remember)
+        self._make_executor()
+
+    def _remember(self, remember: bool) -> None:
+        if remember:
+            self.local_key.parent.mkdir(parents=True, exist_ok=True)
+            self.local_key.write_bytes(dpapi.protect(self.vault.key))
+        else:
+            self.local_key.unlink(missing_ok=True)
+
+    def need_unlocked(self) -> None:
+        if self.vault is None:
+            raise ApiError(423, "잠겨 있습니다. 마스터 비밀번호로 잠금을 푸세요")
+        if self.inv is None:
+            raise ApiError(409, "인벤토리 오류: " + "; ".join(self.inv_errors[:5]))
+
+    def run_light_now(self) -> dict:
+        self.need_unlocked()
+        with self.check_lock:
+            return run_light(self.inv, self.executor, self.store, self.checks_dir)
+
+
+# ---------- 라우트 ----------
+ROUTES: list[tuple[str, re.Pattern, callable]] = []
+
+
+def route(method: str, pattern: str):
+    def deco(fn):
+        ROUTES.append((method, re.compile(f"^{pattern}$"), fn))
+        return fn
+    return deco
+
+
+@route("GET", "/api/state")
+def _state(app: App, body, q, m):
+    return {"locked": app.locked, "first_run": not app.vault_path.exists(), "demo": app.demo,
+            "inventory_errors": app.inv_errors}
+
+
+@route("POST", "/api/setup")
+def _setup(app, body, q, m):
+    app.setup(str(body.get("password", "")))
+    return {"ok": True}
+
+
+@route("POST", "/api/unlock")
+def _unlock(app, body, q, m):
+    app.unlock(str(body.get("password", "")), bool(body.get("remember", False)))
+    return {"ok": True}
+
+
+@route("POST", "/api/reload")
+def _reload(app, body, q, m):
+    return {"inventory_errors": app.reload_inventory()}
+
+
+@route("GET", "/api/status")
+def _status(app, body, q, m):
+    hosts = {k: {**v["detail"], "ts": v["ts"]} for k, v in app.store.latest("host").items()
+             if app.inv is None or k in app.inv.hosts}
+    services = {k: {**v["detail"], "ts": v["ts"]} for k, v in app.store.latest("service").items()
+                if app.inv is None or k in app.inv.services}
+    summary = {"ok": 0, "warn": 0, "fail": 0, "unknown": 0}
+    for h in hosts.values():
+        summary[h.get("overall", "unknown")] = summary.get(h.get("overall", "unknown"), 0) + 1
+    ts = max([h["ts"] for h in hosts.values()], default=None)
+    return {"ts": ts, "hosts": hosts, "services": services, "summary": summary}
+
+
+@route("POST", "/api/status/run")
+def _status_run(app, body, q, m):
+    return app.run_light_now()
+
+
+@route("GET", "/api/events")
+def _events(app, body, q, m):
+    return {"events": app.store.events(q.get("target"), int(q.get("limit", 100)))}
+
+
+def _cred_refs(app: App) -> dict[str, int]:
+    refs: dict[str, int] = {}
+    if app.inv is None:
+        return refs
+    for h in app.inv.hosts.values():
+        for n in {h.credential, h.sudo_credential} - {None}:
+            refs[n] = refs.get(n, 0) + 1
+    for s in app.inv.services.values():
+        if s.db:
+            refs[s.db.credential] = refs.get(s.db.credential, 0) + 1
+    return refs
+
+
+@route("GET", "/api/credentials")
+def _creds(app, body, q, m):
+    app.need_unlocked()
+    refs = _cred_refs(app)
+    names = app.vault.names()
+    items = [{"name": n, **app.vault.info(n), "refs": refs.get(n, 0)} for n in names]
+    return {"items": items, "missing_names": sorted(n for n in refs if n not in names)}
+
+
+@route("POST", "/api/credentials")
+def _cred_set(app, body, q, m):
+    app.need_unlocked()
+    name = str(body.get("name", ""))
+    if not ID_RE.match(name):
+        raise ApiError(400, "이름은 영문·숫자·_.- 만 쓸 수 있습니다")
+    old = app.vault.get(name)
+    keep = lambda k: body.get(k) or (getattr(old, k) if old else None)  # 빈 칸이면 기존 값 유지(쓰기 전용 화면)
+    app.vault.set(name, Credential(str(body.get("user") or (old.user if old else "")),
+                                   keep("password"), keep("key_text"), keep("key_pass")))
+    return {"ok": True}
+
+
+@route("POST", "/api/credentials/delete")
+def _cred_del(app, body, q, m):
+    app.need_unlocked()
+    app.vault.delete(str(body.get("name", "")))
+    return {"ok": True}
+
+
+PING = Script("ping", "any", False, "echo ok\n")
+
+
+@route("POST", "/api/credentials/test")
+def _cred_test(app, body, q, m):
+    app.need_unlocked()
+    name = str(body.get("name", ""))
+    hosts = [h.name for h in app.inv.hosts.values() if h.credential == name and h.os != "windows"][:3]
+    res = app.executor.run_many([(h, render(PING, {}), False) for h in hosts])
+    return {"results": {r.host: ("ok" if r.ok else r.error) for r in res}}
+
+
+@route("POST", "/api/master")
+def _master(app, body, q, m):
+    app.need_unlocked()
+    if not app.vault.check_master(str(body.get("old", ""))):
+        raise ApiError(401, "현재 마스터 비밀번호가 틀렸습니다")
+    new = str(body.get("new", ""))
+    if not new:
+        raise ApiError(400, "새 마스터 비밀번호를 입력하세요")
+    app.vault.change_master(new)
+    if app.local_key.is_file():
+        app._remember(True)
+    return {"ok": True}
+
+
+@route("POST", "/api/memo")
+def _memo(app, body, q, m):
+    try:
+        set_text(app.inv_dir, str(body.get("kind")), str(body.get("id")), str(body.get("field")), str(body.get("value", "")))
+    except (ValueError, KeyError) as e:
+        raise ApiError(400, str(e))
+    app.reload_inventory()
+    return {"ok": True}
+
+
+@route("POST", "/api/hostkey/accept")
+def _hostkey(app, body, q, m):
+    app.need_unlocked()
+    host = str(body.get("host", ""))
+    if host not in app.inv.hosts:
+        raise ApiError(404, "없는 서버")
+    app.executor.accept_new_hostkey(host)
+    app.store.audit("web", "hostkey_accept", "", [host], "호스트 키 승인")
+    return {"ok": True}
+
+
+# ---------- 처리 ----------
+def _static(path: str):
+    rel = "index.html" if path == "/" else path[len("/static/"):]
+    base = paths.static_dir().resolve()
+    f = (base / rel).resolve()
+    if base not in f.parents or not f.is_file():
+        return 404, {"error": "없음"}, "application/json"
+    ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+    if ctype.startswith("text/") or ctype.endswith("javascript"):
+        ctype += "; charset=utf-8"
+    return 200, f.read_bytes(), ctype
+
+
+def handle(app: App, method: str, path: str, headers: dict, body: bytes) -> tuple[int, dict | bytes, str]:
+    hdr = {k.lower(): v for k, v in headers.items()}
+    if hdr.get("host") not in app.allowed_hosts:
+        return 403, {"error": "허용되지 않은 Host"}, "application/json"
+    if method == "POST" and hdr.get("x-svcmon") != "1":
+        return 403, {"error": "X-Svcmon 헤더 필요"}, "application/json"
+    u = urlsplit(path)
+    if method == "GET" and (u.path == "/" or u.path.startswith("/static/")):
+        return _static(u.path)
+    q = {k: v[-1] for k, v in parse_qs(u.query).items()}
+    for meth, rx, fn in ROUTES:
+        mt = rx.match(u.path)
+        if mt and meth == method:
+            try:
+                data = json.loads(body.decode("utf-8")) if body else {}
+                if not isinstance(data, dict):
+                    raise ApiError(400, "JSON 객체가 필요합니다")
+                return 200, fn(app, data, q, mt), "application/json"
+            except ApiError as e:
+                return e.status, {"error": str(e)}, "application/json"
+            except json.JSONDecodeError:
+                return 400, {"error": "JSON 형식 오류"}, "application/json"
+            except Exception as e:  # 서버가 죽지 않게 하고 원인은 응답에 남긴다(비밀 값은 다루지 않음)
+                traceback.print_exc()
+                return 500, {"error": f"{type(e).__name__}: {e}"}, "application/json"
+    return 404, {"error": "없는 경로"}, "application/json"
+
+
+def scheduler_tick(app: App) -> dict | None:
+    if app.locked or app.inv is None:
+        return None
+    rep = app.run_light_now()
+    s = rep["summary"]
+    app.store.audit("scheduler", "sweep", "", [], f"ok={s['ok']} warn={s['warn']} fail={s['fail']} unknown={s['unknown']}")
+    if time.time() - app.last_prune > 86400:
+        app.store.prune(30)
+        app.last_prune = time.time()
+    return rep
+
+
+def _scheduler_loop(app: App, interval: int) -> None:
+    while True:
+        try:
+            scheduler_tick(app)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(interval)
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        def _do(self, method: str):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                self.send_error(413)
+                return
+            body = self.rfile.read(n) if n else b""
+            status, payload, ctype = handle(app, method, self.path, dict(self.headers), body)
+            data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", ctype if isinstance(payload, bytes) else "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self._do("GET")
+
+        def do_POST(self):
+            self._do("POST")
+
+        def log_message(self, *a):
+            pass
+
+    return Handler
+
+
+def serve(app: App, host: str = "127.0.0.1", port: int = 8700, interval: int = SWEEP_SECONDS) -> None:
+    httpd = ThreadingHTTPServer((host, port), make_handler(app))
+    threading.Thread(target=_scheduler_loop, args=(app, interval), daemon=True).start()
+    print(f"svcmon 대시보드: http://{host}:{port}  (중지: Ctrl+C)")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass

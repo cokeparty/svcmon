@@ -1,0 +1,4 @@
+proc	2101	1	tomcat	12-03:11:02	S	/usr/jdk/bin/java -Dcatalina.base=/app/tomcat_portal org.apache.catalina.startup.Bootstrap start
+proc	2290	1	tomcat	00:41:10	S	/usr/jdk/bin/java -Dcatalina.base=/app/tomcat_portal org.apache.catalina.startup.Bootstrap start
+listen	*	8080
+addr	10.10.2.21

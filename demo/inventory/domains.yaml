@@ -1,0 +1,2 @@
+domains:
+  - {name: minwon.demo.local, expect_ip: [10.10.0.10], url_path: /, entry: l4-minwon}

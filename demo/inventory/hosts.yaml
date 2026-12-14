@@ -1,0 +1,11 @@
+# 데모용 인벤토리 (svcmon serve --demo)
+defaults:
+  credential: demo-ssh
+hosts:
+  - {name: web01, ip: 10.10.1.11, os: linux, group: 민원업무, memo: 민원포털 WEB 1호기}
+  - {name: web02, ip: 10.10.1.12, os: linux, group: 민원업무, memo: 민원포털 WEB 2호기}
+  - {name: was01, ip: 10.10.2.21, os: solaris10, group: 민원업무, memo: 민원포털 WAS 1호기}
+  - {name: was02, ip: 10.10.2.22, os: linux, group: 민원업무, memo: 민원포털 WAS 2호기}
+  - {name: db01, ip: 10.10.3.31, os: linux, group: 민원업무, memo: 민원 DB}
+  - {name: was11, ip: 10.10.2.41, os: linux, group: 인사업무, memo: 인사 WAS}
+  - {name: db11, ip: 10.10.3.41, os: linux, group: 인사업무, memo: 인사 DB}

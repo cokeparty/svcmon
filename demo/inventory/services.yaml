@@ -1,0 +1,18 @@
+services:
+  - {id: web01-nginx, host: web01, type: nginx, ports: [80], purpose: 민원포털 정적·프록시, connects_to: [was01-portal, was02-portal]}
+  - {id: web02-nginx, host: web02, type: nginx, ports: [80], purpose: 민원포털 정적·프록시, connects_to: [was01-portal, was02-portal]}
+  - {id: was01-portal, host: was01, type: tomcat, home: /app/tomcat_portal, ports: [8080], purpose: 민원포털 업무 WAS, connects_to: [db01-tibero]}
+  - {id: was02-portal, host: was02, type: tomcat, home: /app/tomcat_portal, ports: [8080], purpose: 민원포털 업무 WAS, connects_to: [db01-tibero]}
+  - id: db01-tibero
+    host: db01
+    type: tibero
+    ports: [8629]
+    purpose: 민원 DB
+    db: {sid: TIBERO, credential: demo-db, env: {TB_HOME: /tibero/tibero6, TB_SID: TIBERO}}
+  - {id: was11-hr, host: was11, type: python, match: "gunicorn.*hr:app", ports: [8000], purpose: 인사 API, connects_to: [db11-pg]}
+  - id: db11-pg
+    host: db11
+    type: postgres
+    ports: [5432]
+    purpose: 인사 DB
+    db: {dbname: hr, credential: demo-db}

@@ -1,0 +1,2 @@
+proc	700	1	hr	3-00:00:00	S	gunicorn hr:app -w 4 -b 0.0.0.0:8000
+addr	10.10.2.41

@@ -1,0 +1,3 @@
+proc	500	1	tibero	40-00:00:00	S	tbsvr -t NORMAL -SVR_SID TIBERO
+listen	*	8629
+addr	10.10.3.31

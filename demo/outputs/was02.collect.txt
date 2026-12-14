@@ -1,0 +1,4 @@
+proc	4100	1	tomcat	30-01:00:00	S	/usr/jdk/bin/java -Dcatalina.base=/app/tomcat_portal org.apache.catalina.startup.Bootstrap start
+listen	*	8080
+addr	10.10.2.22
+proc	4555	4100	tomcat	00:05	Z	<defunct>

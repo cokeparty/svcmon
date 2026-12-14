@@ -1,0 +1,3 @@
+proc	300	1	root	10-00:00:00	Ss	nginx: master process /usr/sbin/nginx
+listen	0.0.0.0	80
+addr	10.10.1.11
