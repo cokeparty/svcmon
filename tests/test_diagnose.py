@@ -1,0 +1,105 @@
+import copy
+from dataclasses import replace
+
+import pytest
+
+from conftest import CHECKS, FIX
+from fakes import ALL_OK, DB_CREDS, FakeCreds, FakeExecutor, FakeProbe
+from svcmon.diagnose import diagnose, order_nodes, pick_cause
+from svcmon.inventory import load_inventory
+from svcmon.model import Host, Service
+from svcmon.store import Store
+
+INV = load_inventory(FIX / "inv_ok")
+DOMAIN = "minwon.example.go.kr"
+
+INV_IIS = copy.deepcopy(INV)
+INV_IIS.hosts["iis01"] = Host("iis01", "10.1.4.5", "windows")
+INV_IIS.services["iis01-web"] = Service("iis01-web", "iis01", "iis", ports=(80,), connects_to=("was01-portal",))
+INV_IIS.devices["l4-minwon"] = replace(INV.devices["l4-minwon"], members=("iis01-web",))
+
+INV_JUMP = copy.deepcopy(INV)
+INV_JUMP.hosts["jump01"] = Host("jump01", "10.1.9.9", "linux", credential="ops-ssh")
+INV_JUMP.domains[DOMAIN] = replace(INV.domains[DOMAIN], probe_from="jump01")
+
+
+@pytest.fixture
+def run_diag(tmp_path):
+    def run(ex=None, probe=None, inv=INV, domain=DOMAIN, deadline=60.0):
+        return diagnose(inv, ex or FakeExecutor(results=ALL_OK), Store(tmp_path / "d.db", tmp_path / "a.log"),
+                        FakeCreds(DB_CREDS), CHECKS, domain, probe_mod=probe or FakeProbe(resolve=["203.0.113.10"]),
+                        deadline=deadline)
+    return run
+
+
+def step(d, node):
+    return next(s for s in d["steps"] if s["node"] == node)
+
+
+def test_order_nodes_follows_graph_and_members():
+    assert order_nodes(INV, "waf-ext") == ["waf-ext", "l4-minwon", "web01-nginx", "web02-nginx", "was01-portal", "db01-tibero"]
+
+
+def test_pick_cause_first_fail():
+    from svcmon.diagnose import Step
+    s = [Step("a", "dns", "ok", "", [], 0), Step("b", "web", "warn", "", [], 0), Step("c", "was", "fail", "x", [], 0),
+         Step("d", "db", "fail", "y", [], 0)]
+    assert pick_cause(s).node == "c"
+    assert pick_cause(s[:2]) is None
+
+
+def test_dns_mismatch_is_cause(run_diag):
+    d = run_diag(probe=FakeProbe(resolve=["9.9.9.9"]))
+    assert d["cause"]["kind"] == "dns" and "203.0.113.10" in d["cause"]["summary"]
+
+
+def test_was_to_db_timeout_is_cause_and_all_steps_run(run_diag):
+    d = run_diag(ex=FakeExecutor(results=ALL_OK, by_script={("was01", "tcpprobe"): "tcp\t10.1.3.21\t8629\ttimeout\n"}))
+    assert d["cause"]["node"] == "was01-portal" and "방화벽" in d["cause"]["summary"]
+    assert {s["node"] for s in d["steps"]} >= {"db01-tibero"}
+
+
+def test_l4_vip_fail_members_ok(run_diag):
+    d = run_diag(probe=FakeProbe(resolve=["203.0.113.10"], http={"10.1.0.10": None, "10.1.2.31": 200, "10.1.2.32": 200}))
+    assert d["cause"]["node"] == "l4-minwon"
+
+
+def test_windows_node_skips_outgoing(run_diag):
+    d = run_diag(inv=INV_IIS)
+    s = step(d, "iis01-web")
+    assert s["status"] in ("ok", "warn") and any("출발지 점검 불가" in e for e in s["evidence"])
+
+
+def test_probe_from_runs_entry_checks_remotely(run_diag):
+    ex = FakeExecutor(results=ALL_OK, by_script={("jump01", "resolve"): "resolve\tminwon.example.go.kr\t203.0.113.10\n"})
+    d = run_diag(ex=ex, inv=INV_JUMP)
+    assert any(h == "jump01" and n == "resolve" for h, n, _ in ex.calls_summary)
+    assert step(d, "dns")["status"] == "ok"
+
+
+def test_log_patterns_reported(run_diag):
+    ex = FakeExecutor(results=ALL_OK, by_script={("was01", "loggrep"): "log\t/app/t/logs/catalina.out\t12\tCannot get a connection\n"})
+    assert any("Cannot get a connection" in e for e in step(run_diag(ex=ex), "was01-portal")["evidence"])
+
+
+def test_host_down_is_cause(run_diag):
+    from fakes import err
+    d = run_diag(ex=FakeExecutor(results={**ALL_OK, "was01": err("timeout")}))
+    assert d["cause"]["node"] == "was01-portal" and "접속" in d["cause"]["summary"]
+
+
+def test_missing_db_credential_is_not_failure(tmp_path):
+    d = diagnose(INV, FakeExecutor(results=ALL_OK), Store(tmp_path / "d.db", tmp_path / "a.log"), FakeCreds({}), CHECKS,
+                 DOMAIN, probe_mod=FakeProbe(resolve=["203.0.113.10"]))
+    s = step(d, "db01-tibero")
+    assert s["status"] == "warn" and "자격 증명" in s["summary"]
+
+
+def test_deadline_respected(run_diag):
+    d = run_diag(ex=FakeExecutor(results=ALL_OK, delay=5), deadline=1.0)
+    assert d["secs"] <= 1.5 and any(s["status"] == "skip" for s in d["steps"])
+
+
+def test_unknown_domain(run_diag):
+    with pytest.raises(KeyError):
+        run_diag(domain="nope.example")

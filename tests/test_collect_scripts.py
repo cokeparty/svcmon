@@ -69,6 +69,18 @@ def test_readconf_reads_files_and_dirs(tmp_path):
     assert files[posix(tmp_path / "main.conf")] == "x\ty\n"
 
 
+def test_loggrep_counts_patterns(tmp_path):
+    lines = ["INFO ok"] * 600 + ["SEVERE Cannot get a connection, pool error", "x ORA-01017: invalid", "SEVERE Cannot get a connection again"]
+    (tmp_path / "catalina.out").write_text("\n".join(lines) + "\n", newline="\n")
+    out = run_script_with_fakes("checks/common/loggrep.sh", tmp_path, {},
+                                env={"FILES": f"{posix(tmp_path / 'catalina.out')} /no/such.log"})
+    logs = parse_records(out).logs
+    f = posix(tmp_path / "catalina.out")
+    assert (f, 2, "SEVERE Cannot get a connection again") in logs
+    assert (f, 1, "x ORA-01017: invalid") in logs
+    assert ("/no/such.log", -1, "") in logs
+
+
 def test_collect_health_without_curl_reports_nocurl(tmp_path):
     out = run_script_with_fakes("checks/linux/collect.sh", FIX / "raw" / "linux",
                                 {**FAKES["linux"]}, env={"HEALTH_URLS": "http://127.0.0.1:1/h?x=1"})

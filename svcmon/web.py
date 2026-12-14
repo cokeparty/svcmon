@@ -204,6 +204,23 @@ def _links_run(app, body, q, m):
     return app.run_links_now()
 
 
+@route("GET", "/api/domains")
+def _domains(app, body, q, m):
+    last = app.store.latest("diagnose")
+    doms = app.inv.domains.values() if app.inv else []
+    return {"domains": [{"name": d.name, "entry": d.entry, "last": last.get(d.name, {}).get("status")} for d in doms]}
+
+
+@route("POST", "/api/diagnose")
+def _diagnose(app, body, q, m):
+    from .diagnose import diagnose
+    app.need_unlocked()
+    name = str(body.get("domain", "")).strip()
+    if name not in app.inv.domains:
+        raise ApiError(404, f"인벤토리(domains.yaml)에 없는 도메인입니다: {name}")
+    return diagnose(app.inv, app.executor, app.store, app.vault, app.checks_dir, name, probe_mod=app.probe_mod)
+
+
 @route("POST", "/api/db/run")
 def _db_run(app, body, q, m):
     from dataclasses import asdict

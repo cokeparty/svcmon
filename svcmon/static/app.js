@@ -343,8 +343,36 @@ $('#links-run').addEventListener('click', async (e) => {
   finally { b.disabled = false; b.textContent = '연결 점검 실행'; }
 });
 
+// ---------- 도메인 진단 ----------
+const MARK = { ok: '✓', warn: '⚠', fail: '✕', skip: '–' };
+const KIND_TEXT = { dns: 'DNS', waf: 'WAF', l4: 'L4', web: 'WEB', was: 'WAS', db: 'DB', other: '기타' };
+VIEWS.diagnose = async () => {
+  const d = await api('GET', '/api/domains');
+  $('#diag-domains').innerHTML = d.domains.map((x) => `<option value="${esc(x.name)}">`).join('');
+  if (!$('#diag-domain').value && d.domains.length) $('#diag-domain').value = d.domains[0].name;
+};
+$('#diag-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const b = e.target.querySelector('button');
+  b.disabled = true; b.textContent = '진단 중…';
+  $('#diag-out').innerHTML = '<p class="muted">구간마다 점검하고 있습니다. 최대 60초 걸립니다.</p>';
+  try {
+    const r = await api('POST', '/api/diagnose', { domain: $('#diag-domain').value.trim() });
+    const cause = r.cause ? r.cause.node : null;
+    $('#diag-out').innerHTML = `
+      <div class="verdict ${r.cause ? 'fail' : 'ok'}">${r.cause
+        ? `원인 후보: <b>${esc(r.cause.node)}</b> (${esc(KIND_TEXT[r.cause.kind] || r.cause.kind)}) — ${esc(r.cause.summary)}`
+        : '끊긴 구간을 찾지 못했습니다.'}<span class="muted"> ${esc(r.secs)}초</span></div>
+      <ol class="chain">${r.steps.map((s) => `
+        <li class="${esc(s.status)}${s.node === cause ? ' cause' : ''}">
+          <details${s.status !== 'ok' ? ' open' : ''}><summary><span class="mark" aria-label="${esc(STATE_TEXT[s.status] || s.status)}">${MARK[s.status] || '?'}</span>
+            <span class="k">${esc(KIND_TEXT[s.kind] || s.kind)}</span> <b>${esc(s.node)}</b> <span class="muted">${esc(s.summary)}</span></summary>
+            ${s.evidence.length ? `<ul>${s.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</details></li>`).join('')}</ol>`;
+  } catch (err) { if (!(err instanceof Locked)) $('#diag-out').innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+  finally { b.disabled = false; b.textContent = '진단 실행'; }
+});
+
 // 이후 작업에서 채우는 화면
-VIEWS.diagnose = async () => {};
 VIEWS.requests = async () => {};
 VIEWS.audit = async () => {};
 

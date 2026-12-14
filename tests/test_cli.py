@@ -28,6 +28,17 @@ def test_status_now_posts(monkeypatch):
     assert calls == [("POST", "/api/status/run")]
 
 
+def test_diagnose_cli(monkeypatch, capsys):
+    d = {"domain": "a", "secs": 1, "steps": [{"node": "dns", "kind": "dns", "status": "ok", "summary": "a → 1.1.1.1", "evidence": []},
+                                            {"node": "was01", "kind": "was", "status": "fail", "summary": "끊김", "evidence": ["→ db: 타임아웃"]}],
+         "cause": {"node": "was01", "summary": "끊김"}}
+    monkeypatch.setattr(cli, "api", lambda *a, **k: d)
+    assert cli.main(["diagnose", "a"]) == 2
+    assert "원인 후보: was01" in capsys.readouterr().out
+    monkeypatch.setattr(cli, "api", lambda *a, **k: {**d, "cause": None, "steps": d["steps"][:1]})
+    assert cli.main(["diagnose", "a", "--json"]) == 0
+
+
 def test_serve_not_running(monkeypatch, capsys):
     monkeypatch.setattr(cli, "api", raise_conn_refused)
     assert cli.main(["status"]) == 3 and "svcmon serve" in capsys.readouterr().err

@@ -144,6 +144,13 @@ def test_db_run_endpoint(demo_app):
     assert handle(demo_app, "POST", "/api/db/run", H, j({"service": "web01-nginx"}))[0] == 404
 
 
+def test_diagnose_endpoints(demo_app):
+    assert handle(demo_app, "GET", "/api/domains", H, b"")[1]["domains"][0]["name"] == "minwon.demo.local"
+    st, d, _ = handle(demo_app, "POST", "/api/diagnose", H, j({"domain": "minwon.demo.local"}))
+    assert st == 200 and d["cause"]["node"] == "was02-portal" and d["steps"][0]["kind"] == "dns"
+    assert handle(demo_app, "POST", "/api/diagnose", H, j({"domain": "nope.local"}))[0] == 404
+
+
 def test_demo_status(demo_app):
     rep = handle(demo_app, "POST", "/api/status/run", H, b"{}")[1]
     assert rep["summary"]["warn"] >= 1 and rep["summary"]["fail"] >= 1

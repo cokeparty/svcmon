@@ -92,6 +92,24 @@ def cmd_links(a) -> int:
     return 2 if "broken" in states else 1 if "undeclared" in states else 0
 
 
+def cmd_diagnose(a) -> int:
+    d = api("POST", "/api/diagnose", {"domain": a.domain})
+    mark = {"ok": "✓", "warn": "⚠", "fail": "✕", "skip": "–"}
+
+    def human(d):
+        for s in d["steps"]:
+            print(f"  {mark.get(s['status'], '?')} {s['node']:<20} {s['summary']}")
+            for e in s["evidence"]:
+                print(f"        {e}")
+        c = d["cause"]
+        print(f"→ 원인 후보: {c['node']} — {c['summary']}" if c else "→ 끊긴 구간을 찾지 못했습니다")
+
+    _out(d, a.json, human)
+    if d["cause"]:
+        return 2
+    return 1 if any(s["status"] in ("warn", "skip") for s in d["steps"]) else 0
+
+
 def cmd_validate(a) -> int:
     from .inventory import check_inventory
     d = Path(a.inventory) if a.inventory else paths.app_dir() / "inventory"
@@ -159,6 +177,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--now", action="store_true", help="지금 연결 점검을 실행")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_links)
+
+    s = sub.add_parser("diagnose", help="도메인 접속 장애 구간 진단")
+    s.add_argument("domain")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_diagnose)
 
     s = sub.add_parser("validate", help="인벤토리 검사 (serve 없이 동작)")
     s.add_argument("--inventory")
