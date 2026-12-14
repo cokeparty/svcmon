@@ -1,0 +1,4 @@
+    1     0 root     45-02:11:10 Ss   /usr/lib/systemd/systemd --switched-root --system
+ 2101     1 tomcat   12-03:11:02 Sl   /usr/bin/java -Dcatalina.base=/app/tomcat_portal -Dcatalina.home=/app/tomcat org.apache.catalina.startup.Bootstrap start
+ 2290     1 tomcat      00:41:10 Sl   /usr/bin/java -Dcatalina.base=/app/tomcat_portal -Dcatalina.home=/app/tomcat org.apache.catalina.startup.Bootstrap start
+ 3001  2101 tomcat         00:10 Z    [java] <defunct>

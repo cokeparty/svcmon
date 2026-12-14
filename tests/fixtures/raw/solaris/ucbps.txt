@@ -1,0 +1,4 @@
+USER       PID %CPU %MEM   SZ  RSS TT       S    START  TIME COMMAND
+tomcat    2101  0.3  5.1 812345 601234 ?        S   Dec 02 10:01 /usr/jdk/bin/java -Dcatalina.base=/app/tomcat_portal -Dcatalina.home=/app/tomcat org.apache.catalina.startup.Bootstrap start
+tomcat    2290  0.1  2.0 512345 201234 ?        S 13:24:51  0:41 /usr/jdk/bin/java -Dcatalina.base=/app/tomcat_portal -Dcatalina.home=/app/tomcat org.apache.catalina.startup.Bootstrap start
+root       412  0.0  0.1 4096 2048 ?        S   Oct 30  0:02 /usr/lib/ssh/sshd

@@ -1,0 +1,55 @@
+"""수집 스크립트를 Git Bash로 돌려 raw fixture를 레코드로 바꾸는지 확인.
+
+Git Bash의 awk는 gawk라 Solaris nawk와 다를 수 있다. 실제 차이는 회사망 스모크 시험에서 확인한다.
+"""
+import os
+import shutil
+import subprocess
+
+import pytest
+
+from conftest import FIX, ROOT
+from svcmon.parse import parse_records
+
+BASH = shutil.which("bash") or r"C:\Program Files\Git\bin\bash.exe"
+FAKES = {
+    "linux": {"_ps": "ps.txt", "_listen": "ss_listen.txt", "_addr": "ip_addr.txt"},
+    "solaris": {"_ps": "ps.txt", "_ucbps": "ucbps.txt", "_netstat": "netstat.txt", "_ifconfig": "ifconfig.txt"},
+}
+
+
+def posix(p) -> str:
+    return str(p).replace("\\", "/")
+
+
+def run_script_with_fakes(script: str, fixdir, fakes: dict[str, str], env: dict | None = None) -> str:
+    defs = "; ".join(f"{fn}() {{ cat '{posix(fixdir / f)}'; }}" for fn, f in fakes.items())
+    cmd = f". '{posix(ROOT / script)}'; {defs}; main"
+    out = subprocess.run([BASH, "-c", cmd], capture_output=True, env={**os.environ, "SVCMON_NO_MAIN": "1", **(env or {})})
+    assert out.returncode == 0, out.stderr.decode("utf-8", "replace")
+    return out.stdout.decode("utf-8", "replace")
+
+
+@pytest.mark.parametrize("osdir", ["linux", "solaris"])
+def test_collect_script_with_raw_fixtures(osdir):
+    out = run_script_with_fakes(f"checks/{osdir}/collect.sh", FIX / "raw" / osdir, FAKES[osdir])
+    c = parse_records(out)
+    assert c.bad_lines == 0
+    assert 8080 in c.listens
+    assert any("-Dcatalina.base=/app/tomcat_portal" in p.args for p in c.procs)
+    if osdir == "solaris":
+        assert {p.pid for p in c.procs if "catalina.base" in p.args} == {2101, 2290}
+        assert any(p.stat.startswith("Z") for p in c.procs)
+        assert c.addrs == {"10.1.2.11", "192.168.10.11"}
+        assert c.listens == {22, 8080}
+    else:
+        assert c.listens == {8080, 22, 443}
+        assert c.addrs == {"10.1.2.31"}
+        assert [p.pid for p in c.procs if p.stat.startswith("Z")] == [3001]
+
+
+def test_collect_health_without_curl_reports_nocurl(tmp_path):
+    out = run_script_with_fakes("checks/linux/collect.sh", FIX / "raw" / "linux",
+                                {**FAKES["linux"]}, env={"HEALTH_URLS": "http://127.0.0.1:1/h?x=1"})
+    # Git Bash에 curl이 있으면 접속 실패 코드 000이 나온다
+    assert parse_records(out).health["http://127.0.0.1:1/h?x=1"] in ("000", "nocurl")
