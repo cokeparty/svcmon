@@ -39,6 +39,26 @@ def test_diagnose_cli(monkeypatch, capsys):
     assert cli.main(["diagnose", "a", "--json"]) == 0
 
 
+def test_run_submits_and_result_waits(monkeypatch, capsys, tmp_path):
+    (tmp_path / "s.sh").write_text("uptime\n", encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(cli, "api", lambda m, p, b=None: calls.append((m, p, b)) or {"id": 7, "status": "pending"})
+    assert cli.main(["run", str(tmp_path / "s.sh"), "--targets", "was01,db01", "--sudo"]) == 1
+    assert calls[0] == ("POST", "/api/requests", {"script": "uptime\n", "targets": ["was01", "db01"], "sudo": True, "actor": "cli"})
+    assert "승인 대기" in capsys.readouterr().out
+    seq = iter([{"id": 7, "status": "pending"}, {"id": 7, "status": "done", "result": {"was01": {"ok": True, "exit": 0, "out": "up\n", "error": None}}}])
+    monkeypatch.setattr(cli, "api", lambda *a, **k: next(seq))
+    monkeypatch.setattr(cli.time, "sleep", lambda s: None)
+    assert cli.main(["result", "7", "--wait", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "done"
+
+
+def test_act_cli(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "api", lambda m, p, b=None: {"status": "pending", "detail": {"request_id": 3, "reason": "포트 보유 확인 불가(lsof 없음)"}})
+    assert cli.main(["act", "dedupe-tomcat", "was01-portal"]) == 1
+    assert "승인 대기 #3" in capsys.readouterr().out
+
+
 def test_serve_not_running(monkeypatch, capsys):
     monkeypatch.setattr(cli, "api", raise_conn_refused)
     assert cli.main(["status"]) == 3 and "svcmon serve" in capsys.readouterr().err

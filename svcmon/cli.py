@@ -6,6 +6,7 @@ import csv
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -110,6 +111,63 @@ def cmd_diagnose(a) -> int:
     return 1 if any(s["status"] in ("warn", "skip") for s in d["steps"]) else 0
 
 
+def _print_results(results: dict) -> None:
+    for host, r in results.items():
+        head = "성공" if r.get("ok") and r.get("exit") == 0 else f"실패({r.get('error') or 'exit ' + str(r.get('exit'))})"
+        print(f"== {host}: {head}")
+        if r.get("out"):
+            print(r["out"].rstrip())
+
+
+def cmd_run(a) -> int:
+    text = Path(a.file).read_text(encoding="utf-8")
+    targets = [t.strip() for t in a.targets.split(",") if t.strip()]
+    r = api("POST", "/api/requests", {"script": text, "targets": targets, "sudo": a.sudo, "actor": "cli"})
+
+    def human(d):
+        if d["status"] == "pending":
+            print(f"승인 대기 #{d['id']}: 대시보드의 '승인 대기' 화면에서 사람이 승인해야 실행됩니다. "
+                  f"결과는 'svcmon result {d['id']} --wait'로 받으세요.")
+        else:
+            _print_results(d.get("results", {}))
+
+    _out(r, a.json, human)
+    return 1 if r["status"] == "pending" else 0
+
+
+def cmd_result(a) -> int:
+    deadline = time.monotonic() + 600
+    while True:
+        r = api("GET", f"/api/requests/{a.id}")
+        if not a.wait or r["status"] != "pending" or time.monotonic() > deadline:
+            break
+        time.sleep(2)
+
+    def human(d):
+        print(f"요청 #{d['id']}: {d['status']}")
+        if d.get("result"):
+            _print_results(d["result"])
+
+    _out(r, a.json, human)
+    return {"done": 0, "pending": 1}.get(r["status"], 2)
+
+
+def cmd_act(a) -> int:
+    r = api("POST", "/api/act", {"action": a.action, "service": a.service, "actor": "cli"})
+
+    def human(d):
+        det = d["detail"]
+        if d["status"] == "pending":
+            print(f"승인 대기 #{det['request_id']}: {det['reason']}. 대시보드에서 승인하세요.")
+        elif d["status"] == "done":
+            print(f"조치 완료: PID {det.get('pids')} 종료")
+        else:
+            print(f"조치 안 함: {det}")
+
+    _out(r, a.json, human)
+    return {"done": 0, "noop": 0, "pending": 1}.get(r["status"], 2)
+
+
 def cmd_validate(a) -> int:
     from .inventory import check_inventory
     d = Path(a.inventory) if a.inventory else paths.app_dir() / "inventory"
@@ -182,6 +240,25 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("domain")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_diagnose)
+
+    s = sub.add_parser("run", help="스크립트 실행 요청(checks/와 승인된 스크립트는 바로, 그 외는 승인 대기)")
+    s.add_argument("file")
+    s.add_argument("--targets", required=True, help="서버 이름, 쉼표 구분")
+    s.add_argument("--sudo", action="store_true")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("result", help="실행 요청 결과")
+    s.add_argument("id", type=int)
+    s.add_argument("--wait", action="store_true", help="승인·실행될 때까지 최대 10분 기다림")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_result)
+
+    s = sub.add_parser("act", help="정해진 조치 실행(예: dedupe-tomcat)")
+    s.add_argument("action")
+    s.add_argument("service")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_act)
 
     s = sub.add_parser("validate", help="인벤토리 검사 (serve 없이 동작)")
     s.add_argument("--inventory")

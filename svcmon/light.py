@@ -139,7 +139,8 @@ def run_light(inv: Inventory, executor, store, checks_dir: Path, probe_mod=probe
     for sid, sc in scs.items():
         svc = inv.services[sid]
         services[sid] = {"status": sc.status, "reasons": sc.reasons, "pids": sc.pids, "dup": sc.dup, "host": svc.host,
-                         "type": svc.type, "purpose": svc.purpose, "ports": list(svc.ports)}
+                         "type": svc.type, "purpose": svc.purpose, "ports": list(svc.ports),
+                         "action": "dedupe-tomcat" if sc.dup else None}  # 조치 가능 표시만, 실행은 호출 시에만
         store.put_result("service", sid, sc.status, services[sid])
     for name, hc in hcs.items():
         h = inv.hosts[name]

@@ -16,6 +16,7 @@ def j(d) -> bytes:
 @pytest.fixture
 def app(tmp_path):
     copy_tree(FIX / "inv_ok", tmp_path / "inventory")
+    copy_tree(ROOT / "actions", tmp_path / "actions")
     return App(tmp_path, checks_dir=CHECKS)
 
 
@@ -149,6 +150,31 @@ def test_diagnose_endpoints(demo_app):
     st, d, _ = handle(demo_app, "POST", "/api/diagnose", H, j({"domain": "minwon.demo.local"}))
     assert st == 200 and d["cause"]["node"] == "was02-portal" and d["steps"][0]["kind"] == "dns"
     assert handle(demo_app, "POST", "/api/diagnose", H, j({"domain": "nope.local"}))[0] == 404
+
+
+def test_requests_flow(unlocked_app):
+    unlocked_app.executor = FakeExecutor({"was01": "up 3 days\n"})
+    st, r, _ = handle(unlocked_app, "POST", "/api/requests", H, j({"script": "uptime\n", "targets": ["was01"], "sudo": False}))
+    assert st == 200 and r["status"] == "pending"
+    assert handle(unlocked_app, "POST", "/api/requests", H, j({"script": "x", "targets": ["nohost"]}))[0] == 400
+    assert [x["id"] for x in handle(unlocked_app, "GET", "/api/requests?status=pending", H, b"")[1]["requests"]] == [r["id"]]
+    assert handle(unlocked_app, "POST", f"/api/requests/{r['id']}/approve", H, j({"password": "bad"}))[0] == 401
+    done = handle(unlocked_app, "POST", f"/api/requests/{r['id']}/approve", H, j({"password": "m"}))[1]
+    assert done["results"]["was01"]["out"] == "up 3 days\n"
+    assert handle(unlocked_app, "GET", f"/api/requests/{r['id']}", H, b"")[1]["status"] == "done"
+    assert handle(unlocked_app, "POST", f"/api/requests/{r['id']}/reject", H, b"{}")[0] == 409
+    assert any(a["what"] == "run" for a in handle(unlocked_app, "GET", "/api/audit", H, b"")[1]["rows"])
+
+
+def test_act_endpoint_and_scheduler_never_acts(unlocked_app):
+    from fakes import WAS01_DUP, rec
+    unlocked_app.executor = FakeExecutor({**ALL_OK, "was01": WAS01_DUP}, by_script={("was01", "owners"): rec(("owner", 8080, 2101))})
+    rep = scheduler_tick(unlocked_app)
+    assert rep["services"]["was01-portal"]["action"] == "dedupe-tomcat"
+    assert not any(n == "killpids" for _, n, _ in unlocked_app.executor.calls_summary)
+    r = handle(unlocked_app, "POST", "/api/act", H, j({"action": "dedupe-tomcat", "service": "was01-portal"}))[1]
+    assert r["status"] == "done" and r["detail"]["pids"] == [2290]
+    assert handle(unlocked_app, "POST", "/api/act", H, j({"action": "nope", "service": "was01-portal"}))[0] == 404
 
 
 def test_demo_status(demo_app):

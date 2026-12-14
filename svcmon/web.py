@@ -204,6 +204,81 @@ def _links_run(app, body, q, m):
     return app.run_links_now()
 
 
+MAX_SCRIPT = 100 * 1024
+
+
+@route("POST", "/api/requests")
+def _req_new(app, body, q, m):
+    from .approvals import submit_run
+    app.need_unlocked()
+    text = str(body.get("script", ""))
+    targets = body.get("targets") or []
+    if not text.strip() or len(text) > MAX_SCRIPT:
+        raise ApiError(400, "스크립트가 비었거나 너무 큽니다(100KB 이하)")
+    if not isinstance(targets, list) or not targets or any(t not in app.inv.hosts for t in targets):
+        raise ApiError(400, "대상 서버 목록이 비었거나 인벤토리에 없는 서버가 있습니다")
+    return submit_run(app.store, app.executor, app.checks_dir, text, [str(t) for t in targets],
+                      bool(body.get("sudo")), str(body.get("actor") or "cli")[:20])
+
+
+@route("GET", "/api/requests")
+def _req_list(app, body, q, m):
+    return {"requests": app.store.list_requests(q.get("status"))}
+
+
+@route("GET", r"/api/requests/(\d+)")
+def _req_get(app, body, q, m):
+    r = app.store.get_request(int(m.group(1)))
+    if r is None:
+        raise ApiError(404, "없는 요청")
+    return r
+
+
+@route("POST", r"/api/requests/(\d+)/approve")
+def _req_approve(app, body, q, m):
+    from .approvals import approve
+    app.need_unlocked()
+    try:
+        return approve(app.store, app.vault, app.executor, int(m.group(1)), str(body.get("password", "")))
+    except WrongPassword:
+        raise ApiError(401, "마스터 비밀번호가 틀렸습니다")
+    except KeyError:
+        raise ApiError(404, "없는 요청")
+    except ValueError as e:
+        raise ApiError(409, str(e))
+
+
+@route("POST", r"/api/requests/(\d+)/reject")
+def _req_reject(app, body, q, m):
+    from .approvals import reject
+    try:
+        reject(app.store, int(m.group(1)))
+    except KeyError:
+        raise ApiError(404, "없는 요청")
+    except ValueError as e:
+        raise ApiError(409, str(e))
+    return {"ok": True}
+
+
+@route("POST", "/api/act")
+def _act(app, body, q, m):
+    from .approvals import act
+    app.need_unlocked()
+    sid = str(body.get("service", ""))
+    if sid not in app.inv.services:
+        raise ApiError(404, "없는 서비스")
+    try:
+        return act(app.inv, app.executor, app.store, app.checks_dir, app.actions_dir, str(body.get("action", "")), sid,
+                   str(body.get("actor") or "web")[:20])
+    except KeyError as e:
+        raise ApiError(404, str(e))
+
+
+@route("GET", "/api/audit")
+def _audit(app, body, q, m):
+    return {"rows": app.store.audit_rows(int(q.get("limit", 200)))}
+
+
 @route("GET", "/api/domains")
 def _domains(app, body, q, m):
     last = app.store.latest("diagnose")

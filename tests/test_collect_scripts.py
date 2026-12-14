@@ -81,6 +81,14 @@ def test_loggrep_counts_patterns(tmp_path):
     assert ("/no/such.log", -1, "") in logs
 
 
+def test_killpids_terms_and_skips_non_numeric():
+    # Git Bash의 신호 흉내가 실제 Unix와 달라 TERM→KILL 대기는 회사망 시험에서 확인한다.
+    # 여기서는 없는 PID는 'gone'으로 보고 기다리지 않는지, 숫자가 아닌 값은 건너뛰는지만 본다.
+    cmd = f"PIDS='999999 x1'; export PIDS; . '{posix(ROOT / 'checks/common/killpids.sh')}'"
+    out = subprocess.run([BASH, "-c", cmd], capture_output=True, timeout=20).stdout.decode()
+    assert parse_records(out).other["killed"] == [["999999", "gone"]]
+
+
 def test_collect_health_without_curl_reports_nocurl(tmp_path):
     out = run_script_with_fakes("checks/linux/collect.sh", FIX / "raw" / "linux",
                                 {**FAKES["linux"]}, env={"HEALTH_URLS": "http://127.0.0.1:1/h?x=1"})

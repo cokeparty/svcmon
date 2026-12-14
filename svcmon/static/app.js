@@ -199,10 +199,24 @@ async function openService(sid) {
     <dl><dt>서버</dt><dd>${esc(v.host)}</dd><dt>종류</dt><dd>${esc(v.type)}</dd><dt>포트</dt><dd>${esc((v.ports || []).join(', '))}</dd>
     <dt>PID</dt><dd>${esc((v.pids || []).join(', ') || '-')}</dd></dl>
     ${(v.reasons || []).length ? `<div class="sect"><h3>사유</h3><ul>${v.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+    ${v.action ? `<div class="sect"><h3>조치</h3><p class="muted">같은 경로로 뜬 톰캣 중 포트를 쥐지 않은 쪽을 종료합니다. 포트 보유를 확인할 수 없으면 승인 대기로 넘어갑니다.</p>
+      <button id="act-run" data-action="${esc(v.action)}">중복 톰캣 정리</button><p class="note" id="act-out"></p></div>` : ''}
     ${['postgres', 'oracle', 'tibero'].includes(v.type) ? '<div class="sect"><h3>DB 점검</h3><button id="db-run">DB 점검 실행</button><div id="db-out"></div></div>' : ''}
     <div class="sect"><h3>용도</h3>${memoForm('services', sid, 'purpose', v.purpose)}</div>
     <div class="sect"><h3>상태 변화</h3>${await eventsHtml(sid)}</div>`);
   bindMemo();
+  const ab = $('#act-run');
+  if (ab) ab.addEventListener('click', async () => {
+    if (!confirm(`${sid}의 중복 톰캣을 정리할까요?`)) return;
+    ab.disabled = true;
+    try {
+      const r = await api('POST', '/api/act', { action: ab.dataset.action, service: sid });
+      $('#act-out').textContent = r.status === 'done' ? `PID ${r.detail.pids.join(', ')} 종료했습니다.`
+        : r.status === 'pending' ? `승인 대기 #${r.detail.request_id}로 넘겼습니다: ${r.detail.reason}` : `조치하지 않았습니다: ${r.detail}`;
+      updatePendingCount();
+    } catch (err) { $('#act-out').textContent = err.message; }
+    finally { ab.disabled = false; }
+  });
   const b = $('#db-run');
   if (b) b.addEventListener('click', async () => {
     b.disabled = true; b.textContent = '점검 중…';
@@ -372,8 +386,57 @@ $('#diag-form').addEventListener('submit', async (e) => {
   finally { b.disabled = false; b.textContent = '진단 실행'; }
 });
 
-// 이후 작업에서 채우는 화면
-VIEWS.requests = async () => {};
-VIEWS.audit = async () => {};
+// ---------- 승인 대기 ----------
+async function updatePendingCount() {
+  try {
+    const n = (await api('GET', '/api/requests?status=pending')).requests.length;
+    $('#pending-count').hidden = n === 0;
+    $('#pending-count').textContent = n;
+  } catch (err) { /* 잠금 등은 무시 */ }
+}
+VIEWS.requests = async () => {
+  const all = (await api('GET', '/api/requests')).requests;
+  const pending = all.filter((r) => r.status === 'pending');
+  const done = all.filter((r) => r.status !== 'pending').slice(0, 20);
+  updatePendingCount();
+  $('#req-list').innerHTML = (pending.length ? pending.map((r) => `
+    <form class="req card-form" data-id="${esc(r.id)}" autocomplete="off">
+      <h3>요청 #${esc(r.id)} <span class="muted">${esc(fmtTime(r.ts))} · ${esc(r.actor)}</span></h3>
+      <dl class="kv"><dt>대상</dt><dd>${esc(r.targets.join(', '))}</dd><dt>권한</dt><dd>${r.sudo ? '<b>sudo(관리자 권한)</b>' : '일반 계정'}</dd>
+        <dt>종류</dt><dd>${esc(r.script_name)}</dd></dl>
+      <pre class="script">${esc(r.script_text)}</pre>
+      <label>마스터 비밀번호<input type="password" required></label>
+      <div class="actions"><button type="submit">승인하고 실행</button><button type="button" class="ghost rej">거절</button></div>
+      <p class="note" role="status"></p>
+    </form>`).join('') : '<p class="muted">승인을 기다리는 요청이 없습니다.</p>')
+    + (done.length ? `<h3 style="margin:24px 0 8px">최근 처리한 요청</h3><table class="grid"><thead><tr><th>#</th><th>시각</th><th>대상</th><th>상태</th><th>결과</th></tr></thead><tbody>${
+      done.map((r) => `<tr><td>${esc(r.id)}</td><td>${esc(fmtTime(r.ts))}</td><td>${esc(r.targets.join(', '))}</td><td>${esc({ done: '실행됨', rejected: '거절됨' }[r.status] || r.status)}</td>
+        <td class="reason">${r.result ? esc(Object.entries(r.result).map(([h, x]) => `${h}: ${x.ok && x.exit === 0 ? '성공' : '실패'}`).join(', ')) : ''}</td></tr>`).join('')}</tbody></table>` : '');
+  document.querySelectorAll('form.req').forEach((f) => {
+    const note = f.querySelector('.note');
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('POST', `/api/requests/${f.dataset.id}/approve`, { password: f.querySelector('input').value });
+        note.textContent = '실행했습니다: ' + Object.entries(r.results).map(([h, x]) => `${h} ${x.ok && x.exit === 0 ? '성공' : '실패'}`).join(', ');
+        f.querySelector('input').value = '';
+        setTimeout(VIEWS.requests, 1500);
+      } catch (err) { note.textContent = err.message; }
+    });
+    f.querySelector('.rej').addEventListener('click', async () => {
+      try { await api('POST', `/api/requests/${f.dataset.id}/reject`, {}); VIEWS.requests(); } catch (err) { note.textContent = err.message; }
+    });
+  });
+};
+
+// ---------- 실행 기록 ----------
+const WHAT_TEXT = { sweep: '5분 점검', run: '스크립트 실행', act: '조치', request: '승인 요청', reject: '거절', hostkey_accept: '호스트 키 승인' };
+VIEWS.audit = async () => {
+  const rows = (await api('GET', '/api/audit')).rows.reverse();
+  $('#audit-table tbody').innerHTML = rows.map((r) => `<tr><td>${esc(fmtTime(r.ts))}</td><td>${esc(r.actor)}</td>
+    <td>${esc(WHAT_TEXT[r.what] || r.what)}</td><td>${esc(r.targets)}</td><td class="reason">${esc(r.summary)}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="muted">기록이 없습니다.</td></tr>';
+};
+setInterval(() => { if (!$('#shell').hidden) updatePendingCount(); }, 30000);
 
 boot().catch((err) => { document.body.textContent = `서버에 연결할 수 없습니다: ${err.message}`; });

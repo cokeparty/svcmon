@@ -1,0 +1,5 @@
+# 이 폴더는 사람이 관리한다. AI(Claude Code)는 고치지 않는다.
+name: dedupe-tomcat
+auto: true
+applies_to: tomcat
+description: 같은 CATALINA_BASE로 중복 기동된 톰캣 중 포트를 쥐지 않은 쪽 종료

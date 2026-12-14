@@ -127,6 +127,15 @@ main { padding: 24px 28px 48px; min-width: 0; }
 .graph { height: 560px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
 
+/* 승인 대기 */
+.req { max-width: 900px; }
+.req h3 .muted { font-weight: 400; font-size: 13px; }
+.kv { display: grid; grid-template-columns: 60px 1fr; gap: 4px 10px; margin: 0; font-size: 14px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+pre.script { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; margin: 0;
+  max-height: 320px; overflow: auto; font-size: 13px; white-space: pre; }
+
 /* 도메인 진단: 순서가 의미 있으므로 번호 목록, 원인 후보는 굵은 테두리 */
 .verdict { padding: 12px 16px; border-radius: 6px; margin-bottom: 14px; font-size: 16px; border: 1px solid; }
 .verdict.fail { background: var(--fail-bg); border-color: var(--fail); }
