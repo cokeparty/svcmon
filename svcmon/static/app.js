@@ -1,0 +1,255 @@
+'use strict';
+// svcmon 대시보드. 모든 사용자 데이터는 esc()로 이스케이프해서 넣는다.
+
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const STATE_TEXT = { ok: '정상', warn: '경고', fail: '장애', unknown: '알 수 없음', nocred: '자격 증명 없음', hostkey_changed: '호스트 키 변경', external: '외부 점검' };
+const badge = (s) => `<span class="badge ${esc(s)}">${esc(STATE_TEXT[s] || s)}</span>`;
+const fmtTime = (ts) => ts ? new Date(ts * 1000).toLocaleString('ko-KR', { hour12: false }) : '';
+
+class Locked extends Error {}
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-Svcmon': '1' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 423) { showLock(); throw new Locked(data.error); }
+  if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
+  return data;
+}
+
+// ---------- 잠금 ----------
+let firstRun = false;
+async function boot() {
+  const st = await api('GET', '/api/state');
+  $('#demo-badge').hidden = !st.demo;
+  const errs = st.inventory_errors || [];
+  $('#inv-errors').hidden = errs.length === 0;
+  $('#inv-errors').textContent = errs.length ? `인벤토리 오류 ${errs.length}건: ${errs[0]}` : '';
+  firstRun = st.first_run;
+  if (st.locked) showLock(); else showShell();
+}
+
+function showLock() {
+  $('#shell').hidden = true;
+  $('#lock').hidden = false;
+  $('#lock-pw2-row').hidden = !firstRun;
+  $('#lock-remember-row').hidden = firstRun;
+  $('#lock-msg').textContent = firstRun
+    ? '처음 실행입니다. 마스터 비밀번호를 정하세요. 잊으면 저장한 비밀번호를 복구할 수 없습니다.'
+    : '마스터 비밀번호로 잠금을 푸세요.';
+  $('#lock-btn').textContent = firstRun ? '마스터 비밀번호 정하기' : '잠금 해제';
+  $('#lock-pw').focus();
+}
+
+$('#lock-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pw = $('#lock-pw').value;
+  $('#lock-err').textContent = '';
+  try {
+    if (firstRun) {
+      if (pw !== $('#lock-pw2').value) { $('#lock-err').textContent = '두 비밀번호가 다릅니다.'; return; }
+      await api('POST', '/api/setup', { password: pw });
+      firstRun = false;
+    } else {
+      await api('POST', '/api/unlock', { password: pw, remember: $('#lock-remember').checked });
+    }
+    $('#lock-pw').value = ''; $('#lock-pw2').value = '';
+    showShell();
+  } catch (err) { $('#lock-err').textContent = err.message; }
+});
+
+function showShell() {
+  $('#lock').hidden = true;
+  $('#shell').hidden = false;
+  route();
+}
+
+// ---------- 라우팅 ----------
+const VIEWS = {};
+let current = 'status';
+function route() {
+  current = (location.hash.replace('#/', '') || 'status');
+  if (!VIEWS[current]) current = 'status';
+  document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${current}`; });
+  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === current));
+  refresh();
+}
+async function refresh() {
+  try { await VIEWS[current](); } catch (err) { if (!(err instanceof Locked)) console.error(err); }
+}
+window.addEventListener('hashchange', route);
+setInterval(() => { if (!$('#shell').hidden && $('#drawer').hidden) refresh(); }, 30000);
+
+// ---------- 현황 ----------
+let lastStatus = null;
+VIEWS.status = async () => {
+  lastStatus = await api('GET', '/api/status');
+  renderStatus();
+};
+
+function renderStatus() {
+  const st = lastStatus;
+  const hosts = Object.entries(st.hosts);
+  const s = st.summary;
+  $('#status-ts').textContent = st.ts ? `마지막 점검 ${fmtTime(st.ts)}` : '아직 점검 결과가 없습니다';
+  const groups = {};
+  for (const [name, h] of hosts) (groups[h.group || '미분류'] ||= []).push([name, h]);
+  const sel = $('#f-group');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">전체</option>' + Object.keys(groups).sort().map((g) => `<option${g === cur ? ' selected' : ''}>${esc(g)}</option>`).join('');
+
+  const sum = hosts.length
+    ? `서버 <b>${hosts.length}</b>대 중 장애 <b>${s.fail}</b>, 경고 <b>${s.warn}</b>, 알 수 없음 <b>${s.unknown}</b>, 정상 <b>${s.ok}</b>`
+    : '점검 결과가 없습니다. 지금 점검을 눌러 첫 점검을 실행하세요.';
+  const rack = Object.keys(groups).sort().map((g) => `
+    <div class="g">${esc(g)}</div>
+    <div class="cells">${groups[g].sort().map(([n, h]) =>
+      `<button class="cell ${esc(h.overall)}" data-host="${esc(n)}" title="${esc(n)}: ${esc(STATE_TEXT[h.overall])}">${esc(n)}<small>${esc(STATE_TEXT[h.overall])}</small></button>`).join('')}</div>`).join('');
+  $('#status-panel').innerHTML = `<p class="sum">${sum}</p><div class="rack">${rack}</div>`;
+  document.querySelectorAll('.cell').forEach((c) => c.addEventListener('click', () => openHost(c.dataset.host)));
+
+  const fg = $('#f-group').value, fs = $('#f-state').value;
+  const rows = [];
+  for (const [name, h] of hosts.sort()) {
+    if (fg && (h.group || '미분류') !== fg) continue;
+    const svcs = Object.entries(st.services).filter(([, v]) => v.host === name);
+    const hostBad = !['ok', 'external'].includes(h.status);
+    if (hostBad) {
+      rows.push(`<tr class="click" data-host="${esc(name)}"><td>${esc(name)}</td><td class="muted">서버</td><td>${esc(h.memo)}</td>
+        <td>${badge(h.status)}${h.status === 'hostkey_changed' ? ` <button class="ghost hk" data-host="${esc(name)}">호스트 키 승인</button>` : ''}</td>
+        <td class="reason">${esc((h.reasons || []).join(', '))}</td></tr>`);
+    }
+    for (const [sid, v] of svcs.sort()) {
+      if (fs === 'bad' && v.status === 'ok') continue;
+      rows.push(`<tr class="click" data-svc="${esc(sid)}"><td>${esc(name)}</td><td>${esc(sid)}</td><td>${esc(v.purpose)}</td>
+        <td>${badge(v.status)}</td><td class="reason">${esc((v.reasons || []).join(', '))}</td></tr>`);
+    }
+  }
+  $('#status-table tbody').innerHTML = rows.join('') || '<tr><td colspan="5" class="muted">표시할 항목이 없습니다.</td></tr>';
+  document.querySelectorAll('#status-table tr.click').forEach((tr) => tr.addEventListener('click', (e) => {
+    if (e.target.classList.contains('hk')) return;
+    tr.dataset.svc ? openService(tr.dataset.svc) : openHost(tr.dataset.host);
+  }));
+  document.querySelectorAll('.hk').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`${b.dataset.host}의 바뀐 호스트 키를 신뢰할까요? 서버를 교체했거나 재설치한 경우에만 승인하세요.`)) return;
+    await api('POST', '/api/hostkey/accept', { host: b.dataset.host });
+    b.textContent = '승인됨';
+    b.disabled = true;
+  }));
+}
+$('#f-group').addEventListener('change', () => lastStatus && renderStatus());
+$('#f-state').addEventListener('change', () => lastStatus && renderStatus());
+
+$('#status-run').addEventListener('click', async (e) => {
+  const b = e.target;
+  b.disabled = true; b.textContent = '점검 중…';
+  try { await api('POST', '/api/status/run', {}); await VIEWS.status(); }
+  catch (err) { if (!(err instanceof Locked)) alert(err.message); }
+  finally { b.disabled = false; b.textContent = '지금 점검'; }
+});
+
+// ---------- 상세 서랍 ----------
+function openDrawer(html) {
+  $('#drawer-body').innerHTML = html;
+  $('#drawer').hidden = false;
+  $('#drawer-close').focus();
+}
+$('#drawer-close').addEventListener('click', () => { $('#drawer').hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#drawer').hidden = true; });
+
+async function eventsHtml(target) {
+  const ev = (await api('GET', `/api/events?target=${encodeURIComponent(target)}&limit=20`)).events;
+  if (!ev.length) return '<p class="muted">상태 변화 기록이 없습니다.</p>';
+  return '<ul>' + ev.reverse().map((x) => `<li>${esc(fmtTime(x.ts))} ${esc(STATE_TEXT[x.old] || '처음')} → ${esc(STATE_TEXT[x.new] || x.new)}</li>`).join('') + '</ul>';
+}
+
+function memoForm(kind, id, field, value) {
+  return `<form class="memo" data-kind="${esc(kind)}" data-id="${esc(id)}" data-field="${esc(field)}">
+    <input value="${esc(value)}" maxlength="500" aria-label="${field === 'memo' ? '메모' : '용도'}"><button>저장</button></form>`;
+}
+function bindMemo() {
+  document.querySelectorAll('form.memo').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('POST', '/api/memo', { kind: f.dataset.kind, id: f.dataset.id, field: f.dataset.field, value: f.querySelector('input').value });
+      f.querySelector('button').textContent = '저장됨';
+      VIEWS.status();
+    } catch (err) { alert(err.message); }
+  }));
+}
+
+async function openHost(name) {
+  const h = lastStatus.hosts[name];
+  openDrawer(`<h3>${esc(name)}</h3><p>${badge(h.overall)} ${!['ok', h.overall].includes(h.status) ? badge(h.status) : ''}</p>
+    <dl><dt>IP</dt><dd>${esc(h.ip)}${h.addrs && h.addrs.length > 1 ? ` (전체: ${esc(h.addrs.join(', '))})` : ''}</dd>
+    <dt>OS</dt><dd>${esc(h.os)}</dd><dt>업무</dt><dd>${esc(h.group)}</dd><dt>점검 시각</dt><dd>${esc(fmtTime(h.ts))}</dd></dl>
+    ${(h.reasons || []).length ? `<div class="sect"><h3>사유</h3><ul>${h.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+    <div class="sect"><h3>메모</h3>${memoForm('hosts', name, 'memo', h.memo)}</div>
+    <div class="sect"><h3>상태 변화</h3>${await eventsHtml(name)}</div>`);
+  bindMemo();
+}
+
+async function openService(sid) {
+  const v = lastStatus.services[sid];
+  openDrawer(`<h3>${esc(sid)}</h3><p>${badge(v.status)}</p>
+    <dl><dt>서버</dt><dd>${esc(v.host)}</dd><dt>종류</dt><dd>${esc(v.type)}</dd><dt>포트</dt><dd>${esc((v.ports || []).join(', '))}</dd>
+    <dt>PID</dt><dd>${esc((v.pids || []).join(', ') || '-')}</dd></dl>
+    ${(v.reasons || []).length ? `<div class="sect"><h3>사유</h3><ul>${v.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+    <div class="sect"><h3>용도</h3>${memoForm('services', sid, 'purpose', v.purpose)}</div>
+    <div class="sect"><h3>상태 변화</h3>${await eventsHtml(sid)}</div>`);
+  bindMemo();
+}
+
+// ---------- 자격 증명 ----------
+VIEWS.credentials = async () => {
+  const d = await api('GET', '/api/credentials');
+  $('#cred-missing').innerHTML = d.missing_names.length
+    ? `<div class="warnbox">인벤토리가 쓰는데 값이 없는 이름: ${d.missing_names.map(esc).join(', ')}. 아래에서 입력하세요.</div>` : '';
+  $('#cred-table tbody').innerHTML = d.items.map((i) => `<tr><td>${esc(i.name)}</td><td>${esc(i.user)}</td>
+    <td>${i.has_password ? '설정됨' : '-'}</td><td>${i.has_key ? '설정됨' : '-'}</td><td>${esc(i.refs)}곳</td>
+    <td>${esc(fmtTime(i.updated))}</td><td><button class="ghost ctest" data-name="${esc(i.name)}">연결 시험</button>
+    <span class="ctest-out" data-for="${esc(i.name)}"></span></td></tr>`).join('')
+    || '<tr><td colspan="7" class="muted">저장된 자격 증명이 없습니다.</td></tr>';
+  document.querySelectorAll('.ctest').forEach((b) => b.addEventListener('click', async () => {
+    const out = document.querySelector(`.ctest-out[data-for="${CSS.escape(b.dataset.name)}"]`);
+    out.textContent = ' 시험 중…';
+    try {
+      const r = (await api('POST', '/api/credentials/test', { name: b.dataset.name })).results;
+      const parts = Object.entries(r).map(([h, s]) => `${h}: ${s === 'ok' ? '성공' : s === 'auth' ? '인증 실패' : s === 'timeout' ? '타임아웃' : s}`);
+      out.textContent = ' ' + (parts.join(', ') || '이 이름으로 접속하는 서버가 없습니다');
+    } catch (err) { out.textContent = ' ' + err.message; }
+  }));
+};
+
+$('#cred-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('POST', '/api/credentials', { name: $('#c-name').value, user: $('#c-user').value, password: $('#c-pw').value,
+      key_text: $('#c-key').value, key_pass: $('#c-keypass').value });
+    $('#cred-msg').textContent = `${$('#c-name').value} 저장됨`;
+    ['#c-pw', '#c-key', '#c-keypass'].forEach((s) => { $(s).value = ''; });
+    VIEWS.credentials();
+  } catch (err) { $('#cred-msg').textContent = err.message; }
+});
+
+$('#master-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if ($('#m-new').value !== $('#m-new2').value) { $('#master-msg').textContent = '새 비밀번호 두 개가 다릅니다.'; return; }
+  try {
+    await api('POST', '/api/master', { old: $('#m-old').value, new: $('#m-new').value });
+    $('#master-msg').textContent = '마스터 비밀번호를 바꿨습니다.';
+    e.target.reset();
+  } catch (err) { $('#master-msg').textContent = err.message; }
+});
+
+// 이후 작업에서 채우는 화면
+VIEWS.links = async () => {};
+VIEWS.diagnose = async () => {};
+VIEWS.requests = async () => {};
+VIEWS.audit = async () => {};
+
+boot().catch((err) => { document.body.textContent = `서버에 연결할 수 없습니다: ${err.message}`; });
