@@ -98,7 +98,7 @@ def test_tls_days_left(tmp_path):
     try:
         assert tls_days_left("127.0.0.1", s.port, "minwon.example.go.kr") == 12
         r = http_check(f"https://minwon.example.go.kr:{s.port}/", connect_ip="127.0.0.1")
-        assert r["status"] == 200 and s.last_host == "minwon.example.go.kr"
+        assert r["status"] == 200 and s.last_host == f"minwon.example.go.kr:{s.port}"  # 기본 포트가 아니면 Host에 포트 포함(RFC 9110)
     finally:
         s.httpd.shutdown()
 
