@@ -1,0 +1,57 @@
+svcmon 켜는 방법
+================
+
+svcmon은 서버(Solaris·RHEL·Windows)의 WEB·WAS·DB가 떠 있는지, 서로 연결돼 있는지를
+에이전트 없이 SSH로 점검하는 도구입니다. 화면은 웹 브라우저(http://127.0.0.1:8700)로 봅니다.
+
+
+1. 데모로 먼저 보기 (회사 서버 없이 화면 확인)
+---------------------------------------------
+svcmon-exe.zip을 아무 폴더에 풀고, 그 폴더에서 명령 프롬프트를 열어:
+
+    svcmon.exe serve --demo
+
+브라우저로 http://127.0.0.1:8700 접속
+→ 처음이면 마스터 비밀번호를 아무거나 정함(데모 전용)
+→ "지금 점검", "연결 지도", "도메인 진단(minwon.demo.local)"을 눌러 봄
+끄기: 명령 프롬프트에서 Ctrl+C
+
+
+2. 실제 서버로 쓰기
+-------------------
+(1) inventory.example 폴더를 inventory 로 복사하고, 실제 서버·서비스·연결 관계로 고칩니다.
+    - hosts.yaml    : 서버 이름, IP, OS(linux / solaris10 / windows), 업무 그룹
+    - services.yaml : 서비스(톰캣·nginx·DB 등), 포트, 톰캣 home(CATALINA_BASE), 용도, 연결 대상(connects_to)
+    - devices.yaml  : L4·WAF
+    - domains.yaml  : 진단할 도메인과 시작 노드
+(2) 검사:  svcmon.exe validate      → "인벤토리 이상 없음"이 나와야 함
+(3) 실행:  svcmon.exe serve         → http://127.0.0.1:8700
+    - 처음 실행 때 마스터 비밀번호를 정합니다(잊으면 저장한 비밀번호 복구 불가).
+    - "자격 증명" 화면에서 SSH·sudo·DB 계정을 넣고 "연결 시험"을 누릅니다.
+(4) 5분마다 자동 점검됩니다. 무거운 점검(연결 점검, DB 점검, 도메인 진단)은 버튼으로 실행합니다.
+
+명령줄(대시보드가 켜져 있어야 함):
+    svcmon.exe status --now          현황
+    svcmon.exe links --now           WEB→WAS→DB 연결 점검
+    svcmon.exe diagnose 도메인        접속 장애 구간 진단
+    svcmon.exe import-excel 자산목록.xlsx --map map.example.yaml    엑셀 자산 목록 가져오기
+모든 명령에 --json 을 붙이면 AI(Claude Code)가 읽기 쉬운 형식으로 나옵니다.
+
+회사망 첫 시험 순서는 docs/smoke-test.md 를 보세요(소스 zip 안).
+
+
+3. 소스에서 실행·빌드 (exe가 메일에서 차단된 경우)
+--------------------------------------------------
+Python 3.12 필요.
+    python -m venv .venv
+    .venv\Scripts\pip install "paramiko>=3.4,<4" ruamel.yaml openpyxl dnspython pytest pyinstaller
+    .venv\Scripts\python -m svcmon serve --demo        (실행)
+    .venv\Scripts\python -m pytest -q                  (시험)
+    .venv\Scripts\pyinstaller svcmon.spec --noconfirm  (exe 빌드 → dist\svcmon.exe)
+주의: paramiko는 반드시 3.x (4.x 이상은 Solaris 10 SSH 방식을 지원하지 않음).
+
+
+4. 다른 PC로 옮길 때
+--------------------
+svcmon.exe, checks\, actions\, inventory\, data\vault.enc, data\known_hosts 를 복사합니다.
+data\local.key 는 빼고 복사합니다. 새 PC에서 마스터 비밀번호로 열고, 비밀번호를 바꾸면 됩니다.
