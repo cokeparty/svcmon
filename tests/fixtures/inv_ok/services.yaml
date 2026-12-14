@@ -1,0 +1,27 @@
+services:
+  # 민원 업무
+  - id: was01-portal
+    host: was01
+    type: tomcat
+    home: /app/tomcat_portal
+    ports: [8080]
+    health_url: http://127.0.0.1:8080/portal/health
+    log_files: [/app/tomcat_portal/logs/catalina.out]
+    purpose: 민원포털 업무 WAS
+    connects_to: [db01-tibero]
+  - id: db01-tibero
+    host: db01
+    type: tibero
+    ports: [8629]
+    db: {sid: TIBERO, credential: tibero-ro, env: {TB_HOME: /tibero/tibero6, TB_SID: TIBERO}}
+    purpose: 민원 DB
+  - id: web01-nginx
+    host: web01
+    type: nginx
+    ports: [80]
+    connects_to: [was01-portal]
+  - id: web02-nginx
+    host: web02
+    type: nginx
+    ports: [80]
+    connects_to: [was01-portal]
