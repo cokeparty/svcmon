@@ -1,0 +1,23 @@
+# 예시 인벤토리. 이 폴더를 inventory로 복사해 실제 서버로 고쳐 쓰세요.
+defaults:
+  credential: ops-ssh
+hosts:
+  - name: was01
+    ip: 10.1.2.11
+    os: solaris10
+    credential: sol-ssh
+    legacy_algos: true
+    group: 민원업무
+    memo: 민원포털 WAS 1호기
+  - name: db01
+    ip: 10.1.3.21
+    os: linux
+    group: 민원업무
+  - name: web01
+    ip: 10.1.2.31
+    os: linux
+    group: 민원업무
+  - name: web02
+    ip: 10.1.2.32
+    os: linux
+    group: 민원업무

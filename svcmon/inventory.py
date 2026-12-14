@@ -199,6 +199,8 @@ def _parse(dir: Path) -> tuple[Inventory, list[str]]:
 
 
 def check_inventory(dir: Path) -> list[str]:
+    if not Path(dir).is_dir() or not _yaml_files(Path(dir)):
+        return [f"인벤토리 폴더가 없거나 YAML 파일이 없습니다: {dir}"]
     return _parse(Path(dir))[1]
 
 
