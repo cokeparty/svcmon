@@ -1,0 +1,10 @@
+.venv/
+data/
+logs/
+build/
+dist/
+__pycache__/
+/inventory/
+.superpowers/
+*.pyc
+.pytest_cache/
