@@ -204,6 +204,19 @@ def _links_run(app, body, q, m):
     return app.run_links_now()
 
 
+@route("POST", "/api/db/run")
+def _db_run(app, body, q, m):
+    from dataclasses import asdict
+    from .dbcheck import run_db
+    app.need_unlocked()
+    sid = str(body.get("service", ""))
+    if sid not in app.inv.services or app.inv.services[sid].db is None:
+        raise ApiError(404, "DB 설정이 있는 서비스가 아닙니다")
+    r = asdict(run_db(app.inv, app.executor, app.vault, app.checks_dir, sid))
+    app.store.put_result("db", sid, "ok" if r["login_ok"] else "fail", r)
+    return r
+
+
 @route("GET", "/api/events")
 def _events(app, body, q, m):
     return {"events": app.store.events(q.get("target"), int(q.get("limit", 100)))}

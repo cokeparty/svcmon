@@ -136,6 +136,14 @@ def test_links_endpoints(demo_app):
     assert any(s["target"] == "was11-hr" for s in got["suggestions"])
 
 
+def test_db_run_endpoint(demo_app):
+    assert "demo-db" in handle(demo_app, "POST", "/api/db/run", H, j({"service": "db01-tibero"}))[1]["error"]
+    handle(demo_app, "POST", "/api/credentials", H, j({"name": "demo-db", "user": "ro", "password": "x"}))
+    r = handle(demo_app, "POST", "/api/db/run", H, j({"service": "db01-tibero"}))[1]
+    assert r["login_ok"] and r["sessions"]["10.10.2.21"] == 18 and r["lock_waits"] == 0
+    assert handle(demo_app, "POST", "/api/db/run", H, j({"service": "web01-nginx"}))[0] == 404
+
+
 def test_demo_status(demo_app):
     rep = handle(demo_app, "POST", "/api/status/run", H, b"{}")[1]
     assert rep["summary"]["warn"] >= 1 and rep["summary"]["fail"] >= 1

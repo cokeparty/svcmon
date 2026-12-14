@@ -199,9 +199,23 @@ async function openService(sid) {
     <dl><dt>서버</dt><dd>${esc(v.host)}</dd><dt>종류</dt><dd>${esc(v.type)}</dd><dt>포트</dt><dd>${esc((v.ports || []).join(', '))}</dd>
     <dt>PID</dt><dd>${esc((v.pids || []).join(', ') || '-')}</dd></dl>
     ${(v.reasons || []).length ? `<div class="sect"><h3>사유</h3><ul>${v.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+    ${['postgres', 'oracle', 'tibero'].includes(v.type) ? '<div class="sect"><h3>DB 점검</h3><button id="db-run">DB 점검 실행</button><div id="db-out"></div></div>' : ''}
     <div class="sect"><h3>용도</h3>${memoForm('services', sid, 'purpose', v.purpose)}</div>
     <div class="sect"><h3>상태 변화</h3>${await eventsHtml(sid)}</div>`);
   bindMemo();
+  const b = $('#db-run');
+  if (b) b.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = '점검 중…';
+    try {
+      const r = await api('POST', '/api/db/run', { service: sid });
+      const sess = r.sessions ? Object.entries(r.sessions).map(([k, n]) => `<li>${esc(k)}: ${esc(n)}개</li>`).join('') : '';
+      $('#db-out').innerHTML = r.login_ok
+        ? `<p>${badge('ok')} 로그인 성공</p>${r.sessions ? `<p>접속처별 세션</p><ul>${sess || '<li>없음</li>'}</ul>` : '<p class="muted">세션 조회 권한이 없어 로그인만 확인했습니다.</p>'}
+           ${r.lock_waits !== null ? `<p>락 대기 ${esc(r.lock_waits)}건</p>` : ''}`
+        : `<p>${badge('fail')} ${esc(r.error)}</p>`;
+    } catch (err) { $('#db-out').textContent = err.message; }
+    finally { b.disabled = false; b.textContent = 'DB 점검 실행'; }
+  });
 }
 
 // ---------- 자격 증명 ----------
