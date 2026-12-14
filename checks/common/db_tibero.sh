@@ -3,6 +3,8 @@
 # 입력: DBUSER, DBPASS(비밀), SID(TB_SID 별칭). TB_HOME, TB_SID, LD_LIBRARY_PATH는 인벤토리 env로 export.
 # 필요한 권한: V$SESSION, V$LOCK 조회. 없으면 로그인 확인만 한다. (Tibero 버전별 열 이름은 회사망 시험에서 확인)
 LC_ALL=C; export LC_ALL
+# Solaris 10의 /usr/bin/awk·grep은 옛 버전이라 POSIX 도구를 먼저 찾는다(Linux에는 이 폴더가 없어 영향 없음)
+PATH=/usr/xpg4/bin:$PATH; export PATH
 [ -n "$TB_HOME" ] && PATH="$TB_HOME/bin:$TB_HOME/client/bin:$PATH" && export PATH
 [ -n "$TB_HOME" ] && LD_LIBRARY_PATH="$TB_HOME/lib:$TB_HOME/client/lib:$LD_LIBRARY_PATH" && export LD_LIBRARY_PATH
 

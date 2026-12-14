@@ -3,11 +3,13 @@
 # LISTEN 포트를 쥔 PID. Linux는 ss -ltnp, Solaris는 lsof가 있을 때만.
 # pfiles는 대상 프로세스를 잠깐 멈추므로 쓰지 않는다.
 LC_ALL=C; export LC_ALL
+# Solaris 10의 /usr/bin/awk·grep은 옛 버전이라 POSIX 도구를 먼저 찾는다(Linux에는 이 폴더가 없어 영향 없음)
+PATH=/usr/xpg4/bin:$PATH; export PATH
 
 main() {
   case `uname -s` in
   Linux)
-    ss -ltnpH 2>/dev/null | awk '{ n=split($4, p, ":"); port=p[n];
+    ss -ltnp 2>/dev/null | awk '{ n=split($4, p, ":"); port=p[n];
       s=$0; while (match(s, /pid=[0-9]+/)) { printf "owner\t%s\t%s\n", port, substr(s, RSTART+4, RLENGTH-4); s=substr(s, RSTART+RLENGTH) } }'
     ;;
   *)

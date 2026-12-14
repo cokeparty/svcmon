@@ -105,6 +105,13 @@ class Store:
         self._q("UPDATE requests SET status=?, result=? WHERE id=?",
                 (status, json.dumps(result, ensure_ascii=False) if result is not None else None, id))
 
+    def transition(self, id: int, frm: str, to: str) -> bool:
+        """상태를 원자적으로 바꾼다. 두 사람이 동시에 승인해도 한 번만 성공한다."""
+        with self._lock:
+            n = self._db.execute("UPDATE requests SET status=? WHERE id=? AND status=?", (to, id, frm)).rowcount
+            self._db.commit()
+            return n == 1
+
     def is_approved_hash(self, h: str) -> bool:
         return bool(self._q("SELECT 1 FROM approved_hashes WHERE hash=?", (h,)))
 

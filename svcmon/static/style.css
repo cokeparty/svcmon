@@ -100,7 +100,7 @@ main { padding: 24px 28px 48px; min-width: 0; }
 .badge.ok { background: var(--ok-bg); color: var(--ok); }
 .badge.warn { background: var(--warn-bg); color: var(--warn); }
 .badge.fail { background: var(--fail-bg); color: var(--fail); }
-.badge.unknown, .badge.nocred, .badge.hostkey_changed, .badge.external { background: var(--unknown-bg); color: var(--muted); }
+.badge.unknown, .badge.nocred, .badge.hostkey_changed, .badge.external, .badge.auth_blocked { background: var(--unknown-bg); color: var(--muted); }
 
 /* 폼 */
 .card-form { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 18px; margin-top: 18px;

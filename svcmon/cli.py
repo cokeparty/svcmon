@@ -15,7 +15,7 @@ from . import paths
 
 EXIT = {"ok": 0, "warn": 1, "fail": 2}
 STATE_TEXT = {"ok": "정상", "warn": "경고", "fail": "장애", "unknown": "알 수 없음", "nocred": "자격 증명 없음",
-              "hostkey_changed": "호스트 키 변경", "external": "외부 점검"}
+              "hostkey_changed": "호스트 키 변경", "external": "외부 점검", "auth_blocked": "인증 차단"}
 
 
 class CliError(Exception):
@@ -160,7 +160,9 @@ def cmd_act(a) -> int:
         if d["status"] == "pending":
             print(f"승인 대기 #{det['request_id']}: {det['reason']}. 대시보드에서 승인하세요.")
         elif d["status"] == "done":
-            print(f"조치 완료: PID {det.get('pids')} 종료")
+            print("조치 결과: " + (", ".join(f"PID {p} {h}" for p, h in det.get("killed", [])) or "기록 없음"))
+        elif d["status"] == "error":
+            print(f"조치 실패: {det.get('error')}")
         else:
             print(f"조치 안 함: {det}")
 

@@ -13,8 +13,16 @@ def test_app_dir_frozen(monkeypatch, tmp_path):
 
 def test_claude_md_mentions_rules():
     t = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    for s in ["vault.enc", "local.key", "svcmon run", "approve", "actions/", "--json", "# svcmon:", "SVCMON_NO_MAIN"]:
+    for s in ["vault.enc", "local.key", "svcmon run", "approve", "actions/", "--json", "# svcmon:", "SVCMON_NO_MAIN",
+              "drafts/", "`checks/`에 파일을 쓰지 않는다"]:
         assert s in t
+
+
+def test_dashboard_guards_double_approval_and_reports_killed():
+    js = (ROOT / "svcmon/static/app.js").read_text(encoding="utf-8")
+    assert "submitBtn.disabled = true" in js            # 승인 버튼 두 번 누르기 방지
+    assert "hasTypedPassword()" in js                    # 입력 중인 비밀번호를 30초 새로고침이 지우지 않게
+    assert "r.detail.killed" in js and "auth_blocked" in js
 
 
 def test_example_inventory_is_valid():

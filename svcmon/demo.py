@@ -14,7 +14,7 @@ class DemoExecutor:
         self.outputs_dir = Path(outputs_dir)
         self.accepted: list[str] = []
 
-    def run(self, host: str, script: str, sudo: bool = False) -> RunResult:
+    def run(self, host: str, script: str, sudo: bool = False, timeout: float | None = None) -> RunResult:
         name = script_name(script) or "adhoc"
         f = self.outputs_dir / f"{host}.{name}.txt"
         if f.is_file():
@@ -23,11 +23,14 @@ class DemoExecutor:
             return RunResult(host, True, 0, "", None, 0.05)  # 서버는 살아 있고 이 스크립트 출력만 없음
         return RunResult(host, False, None, "", "timeout", 5.0)
 
-    def run_many(self, jobs, workers: int = 30) -> list[RunResult]:
+    def run_many(self, jobs, workers: int = 30, timeout: float | None = None) -> list[RunResult]:
         return [self.run(*j) for j in jobs]
 
     def accept_new_hostkey(self, host: str) -> None:
         self.accepted.append(host)
+
+    def unblock(self, name: str) -> None:
+        pass
 
 
 class DemoProbe:

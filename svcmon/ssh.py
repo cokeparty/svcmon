@@ -28,9 +28,15 @@ class RunResult:
     err: str = ""
 
 
+SOLARIS_SUDO_PATH = "PATH=$PATH:/usr/local/bin:/opt/csw/bin:/usr/sfw/bin; export PATH; "  # Solaris 10은 sudo가 기본 PATH 밖에 있다
+SUDO_ERRORS = ("incorrect password", "Sorry, try again", "is not in the sudoers", "not allowed to execute")
+
+
 def remote_command(os: str, sudo: bool) -> str:
     base = f"{SHELL[os]} -s"
-    return f"sudo -k -S -p '' {base}" if sudo else base
+    if not sudo:
+        return base
+    return (SOLARIS_SUDO_PATH if os == "solaris10" else "") + f"sudo -k -S -p '' {base}"
 
 
 def stdin_payload(script: str, sudo_password: str | None) -> str:
@@ -67,6 +73,7 @@ class Executor:
         self.connect_timeout, self.cmd_timeout = connect_timeout, cmd_timeout
         self.client_factory = client_factory
         self._hk_lock = threading.Lock()
+        self.blocked: set[str] = set()  # 인증에 실패한 자격 증명 이름: 계정 잠금을 막으려고 다시 저장·시험할 때까지 쓰지 않는다
         self._hostkeys = paramiko.HostKeys()
         if self.known_hosts.is_file():
             self._hostkeys.load(str(self.known_hosts))
@@ -74,7 +81,10 @@ class Executor:
     def _result(self, host, t0, exit=None, out="", error=None, err=""):
         return RunResult(host, error is None, exit, out, error, round(time.monotonic() - t0, 3), err)
 
-    def run(self, host_name: str, script: str, sudo: bool = False) -> RunResult:
+    def unblock(self, cred_name: str) -> None:
+        self.blocked.discard(cred_name)
+
+    def run(self, host_name: str, script: str, sudo: bool = False, timeout: float | None = None) -> RunResult:
         t0 = time.monotonic()
         host = self.inv.hosts[host_name]
         if host.os == "windows":
@@ -82,22 +92,31 @@ class Executor:
         cred = self.creds.get(host.credential) if host.credential else None
         if cred is None:
             return self._result(host_name, t0, error="nocred")
+        sudo_name = host.sudo_credential or host.credential
+        if host.credential in self.blocked or (sudo and sudo_name in self.blocked):
+            return self._result(host_name, t0, error="auth_blocked")
         sudo_pw = None
         if sudo:
-            sc = self.creds.get(host.sudo_credential or host.credential)
+            sc = self.creds.get(sudo_name)
             if sc is None or not sc.password:
                 return self._result(host_name, t0, error="nocred")
             sudo_pw = sc.password
         cmd = remote_command(host.os, sudo)
         payload = stdin_payload(script, sudo_pw)
-        exit, out, err, error = self._exec(host, cred, cmd, payload, pty=False)
+        cmd_timeout = timeout or self.cmd_timeout
+        exit, out, err, error = self._exec(host, cred, cmd, payload, pty=False, cmd_timeout=cmd_timeout)
         if sudo and error is None and "must have a tty" in err:
-            exit, out, err, error = self._exec(host, cred, cmd, payload, pty=True)
+            # PTY에서는 채널 EOF가 셸에 전달되지 않으므로 끝에 exit를 붙인다
+            exit, out, err, error = self._exec(host, cred, cmd, payload + "exit\n", pty=True, cmd_timeout=cmd_timeout)
         if sudo_pw:
             out = "\n".join(l for l in out.split("\n") if l.rstrip("\r") != sudo_pw)
         out = out.replace("\r\n", "\n")
-        if sudo and error is None and ("incorrect password" in err or "Sorry, try again" in err):
+        if sudo and error is None and any(s in err or s in out for s in SUDO_ERRORS):
             error = "sudo"
+        if error == "auth":
+            self.blocked.add(host.credential)
+        elif error == "sudo":
+            self.blocked.add(sudo_name)
         return self._result(host_name, t0, exit, out, error, err)
 
     def _connect(self, client, host: Host, cred: Credential) -> None:
@@ -117,14 +136,14 @@ class Executor:
             kw["disabled_algorithms"] = {"pubkeys": ["rsa-sha2-256", "rsa-sha2-512"]}
         client.connect(host.ip, **kw)
 
-    def _exec(self, host: Host, cred: Credential, cmd: str, payload: str, pty: bool):
+    def _exec(self, host: Host, cred: Credential, cmd: str, payload: str, pty: bool, cmd_timeout: float):
         box: dict = {}
         client = self.client_factory()
 
         def work():
             try:
                 self._connect(client, host, cred)
-                stdin, stdout, stderr = client.exec_command(cmd, timeout=self.cmd_timeout, get_pty=pty)
+                stdin, stdout, stderr = client.exec_command(cmd, timeout=cmd_timeout, get_pty=pty)
                 stdin.write(payload)
                 stdin.flush()
                 stdin.channel.shutdown_write()
@@ -142,7 +161,7 @@ class Executor:
 
         th = threading.Thread(target=work, daemon=True)
         th.start()
-        th.join(self.connect_timeout + self.cmd_timeout)
+        th.join(self.connect_timeout + cmd_timeout)
         try:
             client.close()
         except Exception:
@@ -151,11 +170,11 @@ class Executor:
             return None, "", "", "timeout"
         return box.get("r", (None, "", "", "network"))
 
-    def run_many(self, jobs: list[tuple[str, str, bool]], workers: int = 30) -> list[RunResult]:
+    def run_many(self, jobs: list[tuple[str, str, bool]], workers: int = 30, timeout: float | None = None) -> list[RunResult]:
         if not jobs:
             return []
         with ThreadPoolExecutor(max_workers=min(workers, len(jobs))) as pool:
-            return list(pool.map(lambda j: self.run(*j), jobs))
+            return list(pool.map(lambda j: self.run(*j, timeout=timeout), jobs))
 
     def accept_new_hostkey(self, host_name: str) -> None:
         host = self.inv.hosts[host_name]

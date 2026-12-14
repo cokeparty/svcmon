@@ -15,9 +15,10 @@ from .scripts import load_script, render
 TLS_WARN_DAYS = 30
 RANK = {"ok": 0, "unknown": 1, "warn": 2, "fail": 3}
 HOST_RANK_STATUS = {"ok": "ok", "warn": "warn", "fail": "fail", "external": "ok",
-                    "nocred": "unknown", "hostkey_changed": "unknown"}
+                    "nocred": "unknown", "hostkey_changed": "unknown", "auth_blocked": "unknown"}
 ERROR_TEXT = {"timeout": "접속 타임아웃", "auth": "인증 실패", "network": "네트워크 오류",
-              "sudo": "sudo 실패", "nocred": "자격 증명 없음", "hostkey_changed": "호스트 키 변경"}
+              "sudo": "sudo 실패", "nocred": "자격 증명 없음", "hostkey_changed": "호스트 키 변경",
+              "auth_blocked": "인증 실패 후 재시도 중단(계정 잠금 방지): 자격 증명을 다시 저장하거나 연결 시험하세요"}
 
 
 @dataclass
@@ -52,7 +53,7 @@ def check_hosts(inv: Inventory, executor, checks_dir: Path, host_names: list[str
             jobs.append(_collect_job(inv, checks_dir, name))
     for r in executor.run_many(jobs):
         if r.error:
-            status = r.error if r.error in ("nocred", "hostkey_changed") else "fail"
+            status = r.error if r.error in ("nocred", "hostkey_changed", "auth_blocked") else "fail"
             out[r.host] = HostCheck(r.host, status, r.error, None, secs=r.secs,
                                     reasons=[ERROR_TEXT.get(r.error, r.error)])
             continue

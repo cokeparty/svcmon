@@ -95,6 +95,7 @@ def test_credentials_test_endpoint(unlocked_app):
     handle(unlocked_app, "POST", "/api/credentials", H, j({"name": "ops-ssh", "user": "u", "password": "p"}))
     st, body, _ = handle(unlocked_app, "POST", "/api/credentials/test", H, j({"name": "ops-ssh"}))
     assert st == 200 and body["results"]["web01"] == "ok" and len(body["results"]) == 3
+    assert unlocked_app.executor.unblocked == ["ops-ssh", "ops-ssh"]  # 저장 때 한 번, 시험 때 한 번 차단 해제
 
 
 def test_master_change(unlocked_app):

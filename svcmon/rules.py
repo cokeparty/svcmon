@@ -45,7 +45,10 @@ def _match_one(svc: Service, p: Proc) -> bool:
     if t == "tibero":
         return re.search(r"(^|/)tbsvr(\s|$)", a) is not None
     if t == "python":
-        return bool(svc.match) and re.search(svc.match, a) is not None
+        try:
+            return bool(svc.match) and re.search(svc.match, a) is not None
+        except re.error:  # 잘못된 패턴 하나가 전체 점검을 멈추지 않게
+            return False
     return False  # iis: 외부 점검만
 
 

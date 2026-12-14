@@ -3,9 +3,11 @@
 # 입력: HEALTH_URLS (공백 구분, 선택)
 # 출력: proc/listen/addr/health 레코드 (탭 구분)
 LC_ALL=C; export LC_ALL
+# Solaris 10의 /usr/bin/awk·grep은 옛 버전이라 POSIX 도구를 먼저 찾는다(Linux에는 이 폴더가 없어 영향 없음)
+PATH=/usr/xpg4/bin:$PATH; export PATH
 
 _ps() { ps -eo pid=,ppid=,user=,etime=,stat=,args= 2>/dev/null; }
-_listen() { ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null | awk 'NR>2'; }
+_listen() { ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null | awk 'NR>2'; }
 _addr() { ip -o -4 addr show 2>/dev/null; }
 
 _health() {

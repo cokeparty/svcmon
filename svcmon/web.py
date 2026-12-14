@@ -378,6 +378,8 @@ def _cred_set(app, body, q, m):
     keep = lambda k: body.get(k) or (getattr(old, k) if old else None)  # 빈 칸이면 기존 값 유지(쓰기 전용 화면)
     app.vault.set(name, Credential(str(body.get("user") or (old.user if old else "")),
                                    keep("password"), keep("key_text"), keep("key_pass")))
+    if app.executor is not None:
+        app.executor.unblock(name)  # 새로 저장했으니 인증 실패 차단을 푼다
     return {"ok": True}
 
 
@@ -396,6 +398,7 @@ def _cred_test(app, body, q, m):
     app.need_unlocked()
     name = str(body.get("name", ""))
     hosts = [h.name for h in app.inv.hosts.values() if h.credential == name and h.os != "windows"][:3]
+    app.executor.unblock(name)  # 사람이 직접 시험하는 것이므로 한 번 더 시도한다
     res = app.executor.run_many([(h, render(PING, {}), False) for h in hosts])
     return {"results": {r.host: ("ok" if r.ok else r.error) for r in res}}
 

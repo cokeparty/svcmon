@@ -28,24 +28,30 @@ class FakeExecutor:
         self.calls_summary: list[tuple[str, str, bool]] = []
         self.scripts: list[tuple[str, str, str]] = []
         self.accepted: list[str] = []
+        self.timeouts: list[float | None] = []
+        self.unblocked: list[str] = []
         self._lock = threading.Lock()
 
-    def run(self, host: str, script: str, sudo: bool = False) -> RunResult:
+    def run(self, host: str, script: str, sudo: bool = False, timeout: float | None = None) -> RunResult:
         name = script_name(script)
         with self._lock:
             self.calls_summary.append((host, name, sudo))
             self.scripts.append((host, name, script))
+            self.timeouts.append(timeout)
         if self.delay:
             time.sleep(self.delay)
         v = self.by_script.get((host, name), self.results.get(host, ""))
         r = ok(v) if isinstance(v, str) else v
         return RunResult(host, r.ok, r.exit, r.out, r.error, r.secs, r.err)
 
-    def run_many(self, jobs, workers: int = 30) -> list[RunResult]:
-        return [self.run(*j) for j in jobs]
+    def run_many(self, jobs, workers: int = 30, timeout: float | None = None) -> list[RunResult]:
+        return [self.run(*j, timeout=timeout) for j in jobs]
 
     def accept_new_hostkey(self, host: str) -> None:
         self.accepted.append(host)
+
+    def unblock(self, name: str) -> None:
+        self.unblocked.append(name)
 
 
 def _pick(v, keys, default):

@@ -118,6 +118,14 @@ def _parse(dir: Path) -> tuple[Inventory, list[str]]:
         if d.get("type") not in SVC_TYPES:
             bad(fname, "service", sid, f"type 값은 {SVC_TYPES} 중 하나: {d.get('type')!r}")
         chk(fname, "service", sid, "home", d.get("home"), PATH_RE)
+        if d.get("type") == "tomcat" and not d.get("home"):
+            # home(CATALINA_BASE)이 없으면 다른 톰캣 인스턴스까지 중복으로 오판해 죽일 수 있다
+            bad(fname, "service", sid, "tomcat은 home(CATALINA_BASE)이 필요합니다")
+        if d.get("match") is not None:
+            try:
+                re.compile(str(d["match"]))
+            except re.error as e:
+                bad(fname, "service", sid, f"match 정규식 오류: {e}")
         for k in ("log_files", "config_files"):
             for v in _tuple(d.get(k)):
                 chk(fname, "service", sid, k, v, PATH_RE)

@@ -133,16 +133,26 @@ class Vault:
             self._entries = old
             raise
 
+    def _save_or_rollback(self) -> None:
+        """저장에 실패하면 메모리 상태(키·salt·항목)를 저장 전으로 되돌린다. 파일은 os.replace라 원래대로 남는다."""
+        try:
+            self._save()
+        except OSError:
+            self.key, self._salt, self._entries = self._snapshot
+            raise
+
     def delete(self, name: str) -> None:
+        self._snapshot = (self.key, self._salt, dict(self._entries))
         self._entries.pop(name, None)
-        self._save()
+        self._save_or_rollback()
 
     def change_master(self, new_master: str) -> None:
         if not new_master:
             raise ValueError("마스터 비밀번호가 비어 있음")
+        self._snapshot = (self.key, self._salt, dict(self._entries))
         self._salt = os.urandom(16)
         self.key = _derive(new_master, self._salt)
-        self._save()
+        self._save_or_rollback()
 
     def check_master(self, master: str) -> bool:
         h = _read_header(self.path)

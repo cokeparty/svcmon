@@ -2,6 +2,8 @@
 # WAS 로그 최근 500줄에서 오류 패턴 개수와 마지막 줄. 입력: FILES
 # 패턴(설계서 9장): Cannot get a connection, ORA-, TBR-, Connection refused, Too many connections, OutOfMemoryError
 LC_ALL=C; export LC_ALL
+# Solaris 10의 /usr/bin/awk·grep은 옛 버전이라 POSIX 도구를 먼저 찾는다(Linux에는 이 폴더가 없어 영향 없음)
+PATH=/usr/xpg4/bin:$PATH; export PATH
 PATS='Cannot get a connection
 ORA-
 TBR-

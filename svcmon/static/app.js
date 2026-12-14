@@ -3,7 +3,7 @@
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const STATE_TEXT = { ok: '정상', warn: '경고', fail: '장애', unknown: '알 수 없음', nocred: '자격 증명 없음', hostkey_changed: '호스트 키 변경', external: '외부 점검' };
+const STATE_TEXT = { ok: '정상', warn: '경고', fail: '장애', unknown: '알 수 없음', nocred: '자격 증명 없음', hostkey_changed: '호스트 키 변경', external: '외부 점검', auth_blocked: '인증 차단' };
 const badge = (s) => `<span class="badge ${esc(s)}">${esc(STATE_TEXT[s] || s)}</span>`;
 const fmtTime = (ts) => ts ? new Date(ts * 1000).toLocaleString('ko-KR', { hour12: false }) : '';
 
@@ -82,7 +82,9 @@ async function refresh() {
   try { await VIEWS[current](); } catch (err) { if (!(err instanceof Locked)) console.error(err); }
 }
 window.addEventListener('hashchange', route);
-setInterval(() => { if (!$('#shell').hidden && $('#drawer').hidden) refresh(); }, 30000);
+// 승인 화면에 비밀번호를 입력 중이면 30초 새로고침이 지우지 않게 건너뛴다
+const hasTypedPassword = () => [...document.querySelectorAll('form.req input[type=password]')].some((i) => i.value);
+setInterval(() => { if (!$('#shell').hidden && $('#drawer').hidden && !hasTypedPassword()) refresh(); }, 30000);
 
 // ---------- 현황 ----------
 let lastStatus = null;
@@ -235,8 +237,11 @@ async function openService(sid) {
     ab.disabled = true;
     try {
       const r = await api('POST', '/api/act', { action: ab.dataset.action, service: sid });
-      $('#act-out').textContent = r.status === 'done' ? `PID ${r.detail.pids.join(', ')} 종료했습니다.`
-        : r.status === 'pending' ? `승인 대기 #${r.detail.request_id}로 넘겼습니다: ${r.detail.reason}` : `조치하지 않았습니다: ${r.detail}`;
+      const how = { TERM: '정상 종료', KILL: '강제 종료', gone: '이미 없음', mismatch: '명령줄이 달라 건너뜀' };
+      $('#act-out').textContent = r.status === 'done'
+        ? '처리 결과: ' + (r.detail.killed.map(([pid, h]) => `PID ${pid} ${how[h] || h}`).join(', ') || '기록 없음')
+        : r.status === 'pending' ? `승인 대기 #${r.detail.request_id}로 넘겼습니다: ${r.detail.reason}`
+        : r.status === 'error' ? `조치 실패: ${r.detail.error || ''}` : `조치하지 않았습니다: ${r.detail}`;
       updatePendingCount();
     } catch (err) { $('#act-out').textContent = err.message; }
     finally { ab.disabled = false; }
@@ -440,12 +445,15 @@ VIEWS.requests = async () => {
     const note = f.querySelector('.note');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const submitBtn = f.querySelector('button[type=submit]');
+      submitBtn.disabled = true;
+      note.textContent = '실행 중입니다. 조치는 최대 1분 걸립니다…';
       try {
         const r = await api('POST', `/api/requests/${f.dataset.id}/approve`, { password: f.querySelector('input').value });
         note.textContent = '실행했습니다: ' + Object.entries(r.results).map(([h, x]) => `${h} ${x.ok && x.exit === 0 ? '성공' : '실패'}`).join(', ');
         f.querySelector('input').value = '';
         setTimeout(VIEWS.requests, 1500);
-      } catch (err) { note.textContent = err.message; }
+      } catch (err) { note.textContent = err.message; submitBtn.disabled = false; }
     });
     f.querySelector('.rej').addEventListener('click', async () => {
       try { await api('POST', `/api/requests/${f.dataset.id}/reject`, {}); VIEWS.requests(); } catch (err) { note.textContent = err.message; }

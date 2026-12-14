@@ -51,7 +51,7 @@ def db_job(inv: Inventory, creds, checks_dir: Path, service_id: str) -> tuple[st
     script = load_script(checks_dir, f"db_{svc.type}", host.os)
     # 비대화형 SSH에서는 프로필이 안 읽히므로 인벤토리 env를 직접 export
     exports = "".join(f"export {k}={sh_quote(v)}\n" for k, v in svc.db.env)
-    params = {"SID": svc.db.sid or "", "DBNAME": svc.db.dbname or "",
+    params = {"SID": svc.db.sid or "", "DBNAME": svc.db.dbname or "", "DBHOST": inv.service_addr(service_id),
               "PORT": str(svc.db.port or (svc.ports[0] if svc.ports else ""))}
     text = render(replace(script, text=exports + script.text), params, {"DBUSER": cred.user, "DBPASS": cred.password})
     return svc.host, text, False

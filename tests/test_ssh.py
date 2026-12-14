@@ -17,7 +17,7 @@ class Call:
 
 class Recorder:
     def __init__(self):
-        self.calls, self.stdin, self.cmd = [], "", ""
+        self.calls, self.stdin, self.cmd, self.connects = [], "", "", 0
 
 
 class FakeChan:
@@ -67,6 +67,7 @@ class FakeClient:
 
     def connect(self, hostname, **kw):
         self.host = hostname
+        self.rec.connects += 1
         if self.cfg.get("raise_on_connect"):
             raise self.cfg["raise_on_connect"]
 
@@ -109,7 +110,8 @@ def make_executor(tmp_path=None, vault_names=None, delays=None, cmd_timeout=30.0
 
 def test_remote_command():
     assert remote_command("linux", False) == "sh -s"
-    assert remote_command("solaris10", True) == "sudo -k -S -p '' /usr/xpg4/bin/sh -s"
+    assert remote_command("solaris10", True).endswith("; sudo -k -S -p '' /usr/xpg4/bin/sh -s")
+    assert remote_command("linux", True) == "sudo -k -S -p '' sh -s"
 
 
 def test_stdin_payload():

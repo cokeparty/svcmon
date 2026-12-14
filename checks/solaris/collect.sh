@@ -3,6 +3,8 @@
 # Solaris 10: /usr/xpg4/bin/sh로 실행. ps -ef는 80자에서 잘리므로 /usr/ucb/ps -auxww로 전체 명령줄을 얻어 PID로 붙인다.
 # 입력: HEALTH_URLS (공백 구분, 선택)
 LC_ALL=C; export LC_ALL
+# Solaris 10의 /usr/bin/awk·grep은 옛 버전이라 POSIX 도구를 먼저 찾는다(Linux에는 이 폴더가 없어 영향 없음)
+PATH=/usr/xpg4/bin:$PATH; export PATH
 
 _ps() { ps -eo pid=,ppid=,user=,etime=,s=,comm= 2>/dev/null; }
 _ucbps() { /usr/ucb/ps -auxww 2>/dev/null; }
