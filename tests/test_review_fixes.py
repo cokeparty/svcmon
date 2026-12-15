@@ -29,7 +29,7 @@ OWNERS = {("was01", "owners"): rec(("owner", 8080, 2101))}
 
 @pytest.fixture
 def store(tmp_path):
-    return Store(tmp_path / "d.db", tmp_path / "a.log")
+    return Store(tmp_path / "d.db")
 
 
 @pytest.fixture

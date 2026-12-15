@@ -20,7 +20,7 @@ def edge(rep, src, dst):
 
 @pytest.fixture
 def store(tmp_path):
-    return Store(tmp_path / "d.db", tmp_path / "a.log")
+    return Store(tmp_path / "d.db")
 
 
 @pytest.mark.parametrize("declared,observed,probe,state", [

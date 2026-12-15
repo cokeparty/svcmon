@@ -117,10 +117,9 @@ def test_hostkey_accept(unlocked_app):
     assert unlocked_app.executor.accepted == ["was01"]
 
 
-def test_scheduler_tick_audits_sweep(unlocked_app):
+def test_scheduler_tick_sweeps(unlocked_app):
     rep = scheduler_tick(unlocked_app)
     assert rep["summary"]["ok"] == 4
-    assert unlocked_app.store.audit_rows()[-1]["what"] == "sweep"
 
 
 def test_unknown_route(app):
@@ -164,7 +163,6 @@ def test_requests_flow(unlocked_app):
     assert done["results"]["was01"]["out"] == "up 3 days\n"
     assert handle(unlocked_app, "GET", f"/api/requests/{r['id']}", H, b"")[1]["status"] == "done"
     assert handle(unlocked_app, "POST", f"/api/requests/{r['id']}/reject", H, b"{}")[0] == 409
-    assert any(a["what"] == "run" for a in handle(unlocked_app, "GET", "/api/audit", H, b"")[1]["rows"])
 
 
 def test_act_endpoint_and_scheduler_never_acts(unlocked_app):

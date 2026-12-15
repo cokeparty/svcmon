@@ -46,7 +46,6 @@ def _execute(store, executor, text: str, targets: list[str], sudo: bool, actor: 
     res = executor.run_many([(t, script, sudo) for t in targets], timeout=timeout)
     out = {r.host: {"ok": r.ok, "exit": r.exit, "out": r.out[-MAX_OUT:], "error": r.error} for r in res}
     ok = sum(1 for r in res if r.ok and r.exit == 0)
-    store.audit(actor, "run", h, targets, f"성공 {ok}/{len(res)}")
     return out
 
 
@@ -61,7 +60,6 @@ def submit_run(store, executor, checks_dir: Path, script_text: str, targets: lis
         store.set_request(rid, "done", results)
         return {"id": rid, "status": "done", "results": results}
     rid = store.add_request("run", "adhoc", h, text, targets, sudo, actor)
-    store.audit(actor, "request", h, targets, "승인 대기")
     return {"id": rid, "status": "pending"}
 
 
@@ -87,7 +85,6 @@ def reject(store, req_id: int) -> None:
         raise KeyError(req_id)
     if not store.transition(req_id, "pending", "rejected"):
         raise ValueError(f"이미 처리된 요청입니다({store.get_request(req_id)['status']})")
-    store.audit("web", "reject", req["script_hash"], req["targets"], "거절")
 
 
 def plan_dedupe(procs: list[Proc], owners: dict[int, int] | None, ports: tuple[int, ...]) -> tuple[list[int], str | None]:
@@ -134,8 +131,6 @@ def _dedupe(inv, executor, store, checks_dir, spec, svc, actor) -> dict:
         r = executor.run(svc.host, text, script.needs_sudo, timeout=KILL_TIMEOUT)
         killed = parse_records(r.out).other.get("killed", [])
         ok = r.ok and r.exit == 0
-        store.audit(actor, "act", h, [svc.host], f"dedupe-tomcat {svc.id} PID {pids}: "
-                    + (f"{killed}" if ok else f"실패 {r.error or 'exit ' + str(r.exit)}"))
         return {"status": "done" if ok else "error",
                 "detail": {"pids": pids, "killed": killed, "error": r.error or (None if ok else (r.err or r.out)[-300:])}}
     # 자동으로 판단할 수 없으면 가장 오래 돈 프로세스를 남기는 안으로 승인을 요청한다(사람이 내용을 보고 결정)
@@ -145,7 +140,6 @@ def _dedupe(inv, executor, store, checks_dir, spec, svc, actor) -> dict:
     text = render(script, {"PIDS": " ".join(map(str, pids)), "MATCH": match})
     h = script_hash(text)
     rid = store.add_request("act", f"killpids:{spec['name']}:{svc.id}", h, text, [svc.host], script.needs_sudo, actor)
-    store.audit(actor, "request", h, [svc.host], f"dedupe-tomcat {svc.id}: {reason or '자동 실행 아님'}")
     return {"status": "pending", "detail": {"request_id": rid, "reason": reason or "자동 실행 아님", "pids": pids}}
 
 

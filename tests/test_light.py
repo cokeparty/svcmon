@@ -11,7 +11,7 @@ INV = load_inventory(FIX / "inv_ok")
 
 @pytest.fixture
 def store(tmp_path):
-    return Store(tmp_path / "d.db", tmp_path / "a.log")
+    return Store(tmp_path / "d.db")
 
 
 @pytest.fixture

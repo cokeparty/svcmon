@@ -1,0 +1,9 @@
+; svcmon 설정 (선택). 이 파일을 svcmon.ini로 복사해 svcmon.exe 옆에 두면 읽습니다.
+; 없으면 data/svcmon.db(SQLite 파일 하나)를 씁니다.
+
+[db]
+; 원격 PostgreSQL을 쓸 때만 적습니다. 비밀번호가 평문으로 들어가므로 svcmon 전용 계정을 만드세요.
+; url = postgresql://svcmon:비밀번호@10.0.0.5:5432/svcmon
+
+[web]
+; port = 8700

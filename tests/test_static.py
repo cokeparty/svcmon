@@ -10,7 +10,7 @@ def test_static_served_and_no_cdn(app):
     st, body, ctype = handle(app, "GET", "/", HOST, b"")
     assert st == 200 and "text/html" in ctype
     html = body.decode("utf-8")
-    for view in ["status", "links", "diagnose", "requests", "credentials", "audit"]:
+    for view in ["status", "links", "diagnose", "requests", "credentials"]:
         assert f'id="view-{view}"' in html
     assert "cdnjs" not in html and not re.search(r"(src|href)=\"https?://", html)
 

@@ -26,7 +26,7 @@ INV_JUMP.domains[DOMAIN] = replace(INV.domains[DOMAIN], probe_from="jump01")
 @pytest.fixture
 def run_diag(tmp_path):
     def run(ex=None, probe=None, inv=INV, domain=DOMAIN, deadline=60.0):
-        return diagnose(inv, ex or FakeExecutor(results=ALL_OK), Store(tmp_path / "d.db", tmp_path / "a.log"),
+        return diagnose(inv, ex or FakeExecutor(results=ALL_OK), Store(tmp_path / "d.db"),
                         FakeCreds(DB_CREDS), CHECKS, domain, probe_mod=probe or FakeProbe(resolve=["203.0.113.10"]),
                         deadline=deadline)
     return run
@@ -89,7 +89,7 @@ def test_host_down_is_cause(run_diag):
 
 
 def test_missing_db_credential_is_not_failure(tmp_path):
-    d = diagnose(INV, FakeExecutor(results=ALL_OK), Store(tmp_path / "d.db", tmp_path / "a.log"), FakeCreds({}), CHECKS,
+    d = diagnose(INV, FakeExecutor(results=ALL_OK), Store(tmp_path / "d.db"), FakeCreds({}), CHECKS,
                  DOMAIN, probe_mod=FakeProbe(resolve=["203.0.113.10"]))
     s = step(d, "db01-tibero")
     assert s["status"] == "warn" and "자격 증명" in s["summary"]

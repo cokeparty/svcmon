@@ -21,7 +21,7 @@ def P(pid, args):
 
 @pytest.fixture
 def store(tmp_path):
-    return Store(tmp_path / "d.db", tmp_path / "a.log")
+    return Store(tmp_path / "d.db")
 
 
 @pytest.fixture
@@ -98,13 +98,3 @@ def test_act_lock_prevents_parallel(store):
 def test_unknown_action(store):
     with pytest.raises(KeyError):
         act(INV, FakeExecutor({}), store, CHECKS, ACTIONS, "rm-rf", "was01-portal", "cli")
-
-
-def test_audit_on_every_change_run(store, vault, ex, tmp_path):
-    r = submit_run(store, ex, CHECKS, "uptime\n", ["was01"], False, "cli")
-    approve(store, vault, ex, r["id"], "m")
-    act(INV, ex_dup_with_owner(), store, CHECKS, ACTIONS, "dedupe-tomcat", "was01-portal", "cli")
-    rows = store.audit_rows()
-    assert [x["what"] for x in rows][-3:] == ["request", "run", "act"]
-    assert all(x["actor"] and x["script_hash"] for x in rows[-3:])
-    assert "sudo-pw" not in (tmp_path / "a.log").read_text(encoding="utf-8")

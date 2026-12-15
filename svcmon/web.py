@@ -15,6 +15,7 @@ from . import dpapi, paths
 from .inventory import ID_RE, check_inventory, load_inventory, set_text
 from .light import run_light
 from .scripts import Script, render
+from .db import resolve_url
 from .store import Store
 from .vault import Credential, Vault, VaultCorrupt, WrongPassword
 
@@ -31,7 +32,8 @@ class ApiError(Exception):
 
 class App:
     def __init__(self, app_dir: Path, demo: bool = False, data_dir: Path | None = None,
-                 checks_dir: Path | None = None, port: int = 8700):
+                 checks_dir: Path | None = None, port: int = 8700,
+                 db_url: str | None = None):
         self.app_dir = Path(app_dir)
         self.demo = demo
         base = self.app_dir / "demo" if demo else self.app_dir
@@ -42,7 +44,7 @@ class App:
         prefix = "demo-" if demo else ""
         self.vault_path = self.data_dir / f"{prefix}vault.enc"
         self.local_key = self.data_dir / f"{prefix}local.key"
-        self.store = Store(self.data_dir / f"{prefix}svcmon.db", self.app_dir / "logs" / f"{prefix}audit.log")
+        self.store = Store(db_url or resolve_url(self.app_dir, self.data_dir, demo))
         self.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.vault: Vault | None = None
         self.executor = None
@@ -274,11 +276,6 @@ def _act(app, body, q, m):
         raise ApiError(404, str(e))
 
 
-@route("GET", "/api/audit")
-def _audit(app, body, q, m):
-    return {"rows": app.store.audit_rows(int(q.get("limit", 200)))}
-
-
 def _read_draft(path: Path, key: str) -> list[dict]:
     from ruamel.yaml import YAML
     if not path.is_file():
@@ -298,7 +295,6 @@ def _discover(app, body, q, m):
         raise ApiError(400, "인벤토리에 없는 서버가 있습니다")
     drafts = discover(app.inv, app.executor, app.checks_dir, hosts, pfiles=bool(body.get("pfiles")))
     write_drafts(app.inv_dir / "discovered.yaml", "services", drafts)
-    app.store.audit("web", "discover", "", hosts, f"서비스 {len(drafts)}개 탐색" + (" (pfiles)" if body.get("pfiles") else ""))
     return {"drafts": drafts, "diff": diff(app.inv, drafts, _read_draft(app.inv_dir / "imported.yaml", "hosts"))}
 
 
@@ -434,7 +430,6 @@ def _hostkey(app, body, q, m):
     if host not in app.inv.hosts:
         raise ApiError(404, "없는 서버")
     app.executor.accept_new_hostkey(host)
-    app.store.audit("web", "hostkey_accept", "", [host], "호스트 키 승인")
     return {"ok": True}
 
 
@@ -483,10 +478,8 @@ def scheduler_tick(app: App) -> dict | None:
     if app.locked or app.inv is None:
         return None
     rep = app.run_light_now()
-    s = rep["summary"]
-    app.store.audit("scheduler", "sweep", "", [], f"ok={s['ok']} warn={s['warn']} fail={s['fail']} unknown={s['unknown']}")
     if time.time() - app.last_prune > 86400:
-        app.store.prune(30)
+        app.store.prune()
         app.last_prune = time.time()
     return rep
 
