@@ -196,3 +196,10 @@ def test_memo_shows_immediately(unlocked_app):
                                              "services": [{"id": "was01-portal", "purpose": "새 용도"}]})["errors"] == []
     st = handle(unlocked_app, "GET", "/api/status", H, b"")[1]
     assert st["hosts"]["was01"]["memo"] == "새 메모" and st["services"]["was01-portal"]["purpose"] == "새 용도"
+
+
+def test_facts_run_and_daily(unlocked_app):
+    assert handle(unlocked_app, "POST", "/api/facts/run", H, b"{}")[0] == 200
+    first = unlocked_app.store.meta_get("last_facts")
+    scheduler_tick(unlocked_app)
+    assert unlocked_app.store.meta_get("last_facts") == first  # 하루 안에는 다시 돌지 않는다

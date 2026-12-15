@@ -148,6 +148,13 @@ class App:
             self.last_links = run_links(self.inv, self.executor, self.store, self.checks_dir, self.probe_mod)
         return self.last_links
 
+    def run_facts_now(self) -> dict:
+        from .facts import run_facts
+        self.need_unlocked()
+        r = run_facts(self.inv, self.executor, self.store, self.checks_dir)
+        self.store.meta_set("last_facts", str(time.time()))
+        return {"hosts": r}
+
 
 # ---------- 라우트 ----------
 ROUTES: list[tuple[str, re.Pattern, callable]] = []
@@ -200,6 +207,11 @@ def _status(app, body, q, m):
 @route("POST", "/api/status/run")
 def _status_run(app, body, q, m):
     return app.run_light_now()
+
+
+@route("POST", "/api/facts/run")
+def _facts_run(app, body, q, m):
+    return app.run_facts_now()
 
 
 @route("GET", "/api/links")
@@ -463,6 +475,8 @@ def scheduler_tick(app: App) -> dict | None:
     if app.locked or app.inv is None:
         return None
     rep = app.run_light_now()
+    if time.time() - float(app.store.meta_get("last_facts") or 0) > 86400:
+        app.run_facts_now()  # 버전 같은 자산 정보는 하루 한 번이면 충분
     if time.time() - app.last_prune > 86400:
         app.store.prune()
         app.last_prune = time.time()
