@@ -210,6 +210,19 @@ def _parse_items(raw: dict[str, list[tuple[str, dict]]], errs: list[str]) -> tup
     for dm in inv.domains.values():
         if dm.entry not in node_ids:
             errs.append(f"domain '{dm.name}': entry에 없는 대상: {dm.entry}")
+            continue
+        seen, queue = set(), [dm.entry]
+        while queue:  # entry에서 닿는 노드(연결이 잘못돼 있어도 멈추도록 존재하는 노드만 따라간다)
+            n = queue.pop()
+            if n in seen or n not in node_ids:
+                continue
+            seen.add(n)
+            queue += list(inv.next_nodes(n))
+        for w in dm.was:
+            if w not in inv.services:
+                errs.append(f"domain '{dm.name}': was에 없는 서비스: {w}")
+            elif w not in seen:
+                errs.append(f"domain '{dm.name}': was '{w}'가 entry({dm.entry})에서 연결되지 않음")
         if dm.probe_from and dm.probe_from not in inv.hosts:
             errs.append(f"domain '{dm.name}': probe_from에 없는 호스트: {dm.probe_from}")
     return inv, errs

@@ -203,3 +203,11 @@ def test_facts_run_and_daily(unlocked_app):
     first = unlocked_app.store.meta_get("last_facts")
     scheduler_tick(unlocked_app)
     assert unlocked_app.store.meta_get("last_facts") == first  # 하루 안에는 다시 돌지 않는다
+
+
+def test_domains_api_lists_last_cause(unlocked_app):
+    unlocked_app.store.put_result("diagnose", "minwon.example.go.kr", "fail",
+                                  {"cause": {"node": "was01-portal", "summary": "끊김"}, "steps": []})
+    d = handle(unlocked_app, "GET", "/api/domains", H, b"")[1]["domains"][0]
+    assert d["name"] == "minwon.example.go.kr" and d["entry"] == "waf-ext" and d["was"] == []
+    assert d["last"]["status"] == "fail" and d["last"]["cause_node"] == "was01-portal" and d["last"]["ts"]

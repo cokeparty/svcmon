@@ -40,6 +40,23 @@ def order_nodes(inv: Inventory, entry: str) -> list[str]:
     return out
 
 
+def scope_nodes(inv: Inventory, dm) -> list[str]:
+    """진단 범위: was가 있으면 진입점에서 그 WAS까지 가는 경로 위 노드와 그 WAS 아래(DB 등)만."""
+    nodes = order_nodes(inv, dm.entry)
+    if not dm.was:
+        return nodes
+    reach = set(dm.was)  # was 중 하나에 닿는 노드
+    changed = True
+    while changed:
+        changed = False
+        for n in nodes:
+            if n not in reach and any(x in reach for x in inv.next_nodes(n)):
+                reach.add(n)
+                changed = True
+    below = {x for w in dm.was if w in inv.services for x in order_nodes(inv, w)}
+    return [n for n in nodes if n in reach | below]
+
+
 def pick_cause(steps: list[Step]) -> Step | None:
     return next((s for s in steps if s.status == "fail"), None)
 
@@ -59,7 +76,7 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
              deadline: float = 60.0) -> dict:
     dm = inv.domains[domain]  # 없으면 KeyError
     t0 = time.monotonic()
-    nodes = order_nodes(inv, dm.entry)
+    nodes = scope_nodes(inv, dm)
     services = [n for n in nodes if n in inv.services]
     hosts = sorted({inv.services[s].host for s in services})
     ssh_hosts = [h for h in hosts if inv.hosts[h].os != "windows"]
@@ -84,7 +101,8 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
         for s in inv.services_on(h):
             if s.id in services:
                 for dst in inv.next_nodes(s.id):
-                    targets.update(_addr_ports(inv, dst))
+                    if dst in nodes:
+                        targets.update(_addr_ports(inv, dst))
         if not targets:
             return {}
         text, sudo = script(h, "tcpprobe", {"TARGETS": " ".join(f"{a}:{p}" for a, p in sorted(targets))})
@@ -169,11 +187,11 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
                 status, summary = "warn", ", ".join(sc.reasons)
         # 나가는 구간: 출발지(이 서버)에서 시험한 결과
         if host.os == "windows":
-            if inv.next_nodes(n):
+            if any(x in nodes for x in inv.next_nodes(n)):
                 ev.append("출발지 점검 불가(Windows 서버라 원격 실행 없음)")
         elif hc.status != "fail":  # 서버에 못 들어가면 나가는 구간은 시험할 수 없다
             tcp = res(("tcp", svc.host))
-            for dst in inv.next_nodes(n):
+            for dst in [x for x in inv.next_nodes(n) if x in nodes]:
                 if tcp is SKIP:
                     ev.append(f"→ {dst}: {SKIP}")
                     continue
@@ -219,7 +237,7 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
 
     _attach_fw(inv, executor, checks_dir, steps, pending_fw, max(5.0, deadline - (time.monotonic() - t0)))
     cause = pick_cause(steps)
-    result = {"domain": domain, "steps": [asdict(s) for s in steps], "cause": asdict(cause) if cause else None,
+    result = {"domain": domain, "scoped": bool(dm.was), "steps": [asdict(s) for s in steps], "cause": asdict(cause) if cause else None,
               "secs": round(time.monotonic() - t0, 2)}
     store.put_result("diagnose", domain, "fail" if cause else "ok", result)
     return result

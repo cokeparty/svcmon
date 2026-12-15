@@ -113,3 +113,37 @@ def test_broken_segment_gets_firewall_explanation(run_diag):
     s = d["cause"]
     assert s["node"] == "was01-portal" and "firewalld(public 존)에 8629/tcp 허용 없음" in s["summary"]
     assert "확인 명령: sudo firewall-cmd --zone=public --list-all" in s["evidence"]
+
+
+INV_SHARED = copy.deepcopy(INV)
+INV_SHARED.hosts["was02"] = Host("was02", "10.1.2.12", "linux", credential="ops-ssh")
+INV_SHARED.hosts["db02"] = Host("db02", "10.1.3.22", "linux", credential="ops-ssh")
+INV_SHARED.services["was02-api"] = Service("was02-api", "was02", "tomcat", ports=(8080,), home="/app/api", connects_to=("db02-pg",))
+INV_SHARED.services["db02-pg"] = Service("db02-pg", "db02", "postgres", ports=(5432,))
+INV_SHARED.services["web01-nginx"] = replace(INV.services["web01-nginx"], connects_to=("was01-portal", "was02-api"))
+INV_SHARED.domains[DOMAIN] = replace(INV.domains[DOMAIN], was=("was01-portal",))
+
+
+def test_scope_excludes_sibling_was(run_diag):
+    from svcmon.diagnose import scope_nodes
+    assert scope_nodes(INV_SHARED, INV_SHARED.domains[DOMAIN]) == [
+        "waf-ext", "l4-minwon", "web01-nginx", "web02-nginx", "was01-portal", "db01-tibero"]
+    d = run_diag(inv=INV_SHARED)
+    assert d["scoped"] is True and not {"was02-api", "db02-pg"} & {s["node"] for s in d["steps"]}
+    assert not any("was02-api" in e for s in d["steps"] for e in s["evidence"])
+    unscoped = replace(INV_SHARED.domains[DOMAIN], was=())
+    assert "was02-api" in scope_nodes(INV_SHARED, unscoped)
+
+
+def test_domain_was_must_be_reachable():
+    from svcmon.inventory import parse_docs
+    docs = {"hosts": [{"name": "h1", "ip": "10.0.0.1", "os": "linux"}],
+            "services": [{"id": "web", "host": "h1", "type": "nginx", "connects_to": ["a"]},
+                         {"id": "a", "host": "h1", "type": "tomcat", "home": "/a"},
+                         {"id": "b", "host": "h1", "type": "tomcat", "home": "/b"}],
+            "domains": [{"name": "x.local", "entry": "web", "was": ["a"]}]}
+    assert parse_docs(docs)[1] == []
+    docs["domains"][0]["was"] = ["b"]
+    assert any("b" in e and "was" in e for e in parse_docs(docs)[1])
+    docs["domains"][0]["was"] = ["zz"]
+    assert parse_docs(docs)[1]
