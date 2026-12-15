@@ -167,9 +167,9 @@ async function loadCore() {
 function setEye(cls) {
   $('#fish-eye').setAttribute('class', `fish-eye ${cls}`);
   const color = cssVar(`--${cls}`) || '#5f747c';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#0a1215"/>`
-    + `<path d="M 6 16 L 2 8 L 10 14.5 C 16 5.5 25 6 30 16 C 25 25.5 16 25.5 10 17.5 L 2 24 Z" fill="#000" stroke="#d6e3e8" stroke-width="2.6" stroke-linejoin="round"/>`
-    + `<circle cx="21.5" cy="15" r="3.6" fill="${color}"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="10" fill="#0a1215"/>`
+    + `<g transform="translate(-7.1 7.2) scale(0.354)"><polyline points="37,92 128,38 184,70 128,102 37,48" fill="none" stroke="#d6e3e8" stroke-width="14" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="6"/></g>`
+    + `<circle cx="48" cy="29" r="4.5" fill="${color}"/></svg>`;
   $('#favicon').href = 'data:image/svg+xml,' + encodeURIComponent(svg);
 }
 function renderTop() {
