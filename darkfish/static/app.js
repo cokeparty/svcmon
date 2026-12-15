@@ -163,10 +163,20 @@ async function loadCore() {
   showInvErrors(assets.errors || []);
   renderTop();
 }
+// 로고 물고기의 눈이 전체 상태 표시등이다(탭 아이콘도 같이 바뀐다)
+function setEye(cls) {
+  $('#fish-eye').setAttribute('class', `fish-eye ${cls}`);
+  const color = cssVar(`--${cls}`) || '#5f747c';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#0a1215"/>`
+    + `<path d="M 6 16 L 2 8 L 10 14.5 C 16 5.5 25 6 30 16 C 25 25.5 16 25.5 10 17.5 L 2 24 Z" fill="#000" stroke="#d6e3e8" stroke-width="2.6" stroke-linejoin="round"/>`
+    + `<circle cx="21.5" cy="15" r="3.6" fill="${color}"/></svg>`;
+  $('#favicon').href = 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
 function renderTop() {
   const s = S.status ? S.status.summary : null;
-  $('#top-sum').innerHTML = s ? [['fail', '장애'], ['warn', '경고'], ['ok', '정상']].map(([k, t0]) =>
-    `<span title="서버 ${esc(t0)} ${esc(s[k])}대">${lamp(s[k] || k === 'ok' ? k : 'idle')}<b>${esc(s[k])}</b>${esc(t0)}</span>`).join('') : '';
+  if (s) setEye(s.fail ? 'fail' : s.warn ? 'warn' : s.ok ? 'ok' : 'idle');
+  $('#top-sum').innerHTML = s ? [['fail', '장애', 'f'], ['warn', '경고', 'w'], ['ok', '정상', 'o']].map(([k, t0, c]) =>
+    `<span class="${s[k] || k === 'ok' ? c : ''}" title="서버 ${esc(t0)} ${esc(s[k])}대">${lamp(s[k] || k === 'ok' ? k : 'idle')}<b>${esc(s[k])}</b>${esc(t0)}</span>`).join('') : '';
 }
 async function updateTop() {
   updatePendingCount();
@@ -243,11 +253,11 @@ function renderStatus() {
   $('#racks').innerHTML = Object.keys(groups).sort().filter((g) => !fg || g === fg).map((g) => {
     const ns = groups[g];
     const bad = ns.filter((n) => ['fail', 'warn'].includes(signals(n).overall.cls)).length;
-    return `<div class="rack"><div class="g">${esc(g)}<small>${ns.length}대${bad ? ` / 문제 ${bad}` : ''}</small></div><div class="tiles">${ns.map((n) => {
+    return `<div class="rack"><div class="g">${esc(g)}<small>${ns.length}대${bad ? ` <span class="bad">문제 ${bad}</span>` : ''}</small></div><div class="tiles">${ns.map((n) => {
       const s = signals(n);
       return `<button class="tile ${s.overall.cls}" data-host="${esc(n)}" title="SSH ${esc(s.ssh.text)} / 서비스 ${esc(s.svc.text)} / 연결 ${esc(s.conn.text)}">
-        <b>${esc(n)}</b><span class="signals">${lamp(s.ssh.cls)}${lamp(s.svc.cls)}${lamp(s.conn.cls)}</span>
-        <span class="ip">${esc(assetHost(n).ip)}</span><span class="word">${esc(s.overall.text)}</span></button>`;
+        <b>${esc(n)}</b><span class="signals">${lamp(s.ssh.cls)}${lamp(s.svc.text === '정상(기본 확인)' ? 'part' : s.svc.cls)}${lamp(s.conn.cls)}</span>
+        <span class="ip">${esc(assetHost(n).ip)}</span><span class="word">${['fail', 'warn'].includes(s.overall.cls) ? esc(s.overall.text) : ''}</span></button>`;
     }).join('')}</div></div>`;
   }).join('') || '<div class="empty"><b>자산이 없습니다.</b> 자산 화면에서 서버를 추가하세요.</div>';
   $$('#racks .tile').forEach((t) => t.addEventListener('click', () => openHost(t.dataset.host)));
@@ -269,8 +279,14 @@ function openDrawer(html, key = {}) {
   d.dataset.host = key.host || '';
   d.hidden = false;
   d.scrollTop = keep;
+  setDrawerOpen(true);
 }
-function closeDrawer() { $('#drawer').hidden = true; $('#drawer').dataset.host = ''; }
+function closeDrawer() { $('#drawer').hidden = true; $('#drawer').dataset.host = ''; setDrawerOpen(false); }
+function setDrawerOpen(on) {  // 연결 지도는 서랍만큼 비켜서 가려지지 않게 한다
+  if (document.body.classList.contains('drawer-open') === on) return;
+  document.body.classList.toggle('drawer-open', on);
+  if (typeof cy !== 'undefined' && cy && current === 'links') setTimeout(() => { cy.resize(); cy.fit(cy.elements().not('.dim'), 40); }, 0);
+}
 $('#drawer-close').addEventListener('click', closeDrawer);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDrawer(); $('#help-modal').hidden = true; } });
 
@@ -310,12 +326,12 @@ async function openHost(name, focusSid = null, quiet = false) {
       <div class="btns">
         ${v && v.action ? `<button class="danger act" data-sid="${esc(sid)}" data-action="${esc(v.action)}">중복 톰캣 정리</button>` : ''}
         ${['postgres', 'oracle', 'tibero'].includes(doc.type) ? `<button class="ghost dbrun" data-sid="${esc(sid)}">DB 점검</button>` : ''}
-        <button class="ghost edit" data-kind="services" data-key="${esc(sid)}">자산 고치기</button>
+        <button class="ghost edit" data-kind="services" data-key="${esc(sid)}">서비스 수정</button>
       </div><div class="note" id="out-${esc(sid)}" role="status"></div></div>`;
   }).join('') || '<p class="muted">등록된 서비스가 없습니다.</p>';
   const es = edgesOf(name);
   openDrawer(`<h3 class="title">${esc(name)}</h3>${st(s.overall)}
-    <div class="signal-row"><div><small>SSH 접속</small>${st(s.ssh)}</div><div><small>서비스</small>${st(s.svc)}</div><div><small>연결</small>${st(s.conn)}</div></div>
+    <div class="signal-row"><div class="${s.ssh.cls}"><small>SSH 접속</small>${st(s.ssh)}</div><div class="${s.svc.cls}"><small>서비스</small>${st(s.svc)}</div><div class="${s.conn.cls}"><small>연결</small>${st(s.conn)}</div></div>
     ${h && h.status === 'hostkey_changed' ? '<p><button class="ghost" id="hk">바뀐 호스트 키 승인</button> <span class="muted">서버를 교체·재설치한 경우에만</span></p>' : ''}
     <div class="sect"><h4>서버</h4><dl class="kv">
       <dt>IP</dt><dd class="mono">${esc(a.ip)}${h && h.addrs && h.addrs.length > 1 ? ` (전체 ${esc(h.addrs.join(', '))})` : ''}</dd>
@@ -324,7 +340,7 @@ async function openHost(name, focusSid = null, quiet = false) {
         ${ct ? `<br><span class="muted">마지막 접속 시험 ${esc(fmtTime(ct.ts))}: ${esc(errText(ct.result))}</span>` : ''}</dd>
       <dt>점검</dt><dd>${h ? `${esc(fmtTime(h.ts))}${h.secs != null ? `, 응답 ${esc(h.secs)}초` : ''}` : '아직 안 함'}</dd>
       ${h && (h.reasons || []).length ? `<dt>사유</dt><dd>${h.reasons.map(esc).join('<br>')}</dd>` : ''}
-    </dl><p style="margin:8px 0 0"><button class="ghost edit" data-kind="hosts" data-key="${esc(name)}">자산 고치기</button></p></div>
+    </dl><p style="margin:8px 0 0"><button class="ghost edit" data-kind="hosts" data-key="${esc(name)}">서버 정보 수정</button></p></div>
     <div class="sect"><h4>서비스</h4>${svcHtml}</div>
     <div class="sect"><h4>연결</h4>${es.length ? es.map((e) => connHtml(e, name)).join('') : '<p class="muted">선언된 연결이 없습니다.</p>'}</div>
     <div class="sect"><h4>메모</h4><form class="memo-form" id="memo-form"><input id="memo-in" maxlength="500" value="${esc(a.memo)}" aria-label="메모"><button>저장</button></form>
@@ -433,7 +449,7 @@ function renderAssets() {
   const COLS = {
     hosts: [['', (d) => `<input type="checkbox" class="sel" data-key="${esc(d.name)}"${selected.has(d.name) ? ' checked' : ''} aria-label="${esc(d.name)} 선택">`, 'chk'],
       ['이름', (d) => `<b>${esc(d.name)}</b>`], ['IP', (d) => `<span class="mono">${esc(d.ip)}</span>`],
-      ['OS·버전', (d) => esc((d.facts && d.facts.os) || d.os), 'wrap os'], ['업무', (d) => esc(d.group)],
+      ['OS·버전', (d) => `<span title="${esc((d.facts && d.facts.os) || d.os)}">${esc((d.facts && d.facts.os) || d.os)}</span>`, 'os'], ['업무', (d) => esc(d.group)],
       ['접속 계정', (d) => d.credential ? esc(d.credential) : '<span class="st warn">지정 안 됨</span>'],
       ['마지막 접속 시험', (d) => d.cred_test ? `${st(W(errText(d.cred_test.result), d.cred_test.result === 'ok' ? 'ok' : 'fail'))} <span class="muted">${esc(fmtShort(d.cred_test.ts))}</span>` : '<span class="muted">안 함</span>'],
       ['서비스', (d) => (svcByHost[d.name] || []).map((s) => `${esc(s.type)}:${esc((s.ports || []).join('/'))}${s.version ? ` <span class="muted">${esc(s.version)}</span>` : ''}`).join('<br>'), 'wrap tech'],
@@ -447,7 +463,8 @@ function renderAssets() {
   };
   const cols = COLS[akind];
   $('#a-table thead').innerHTML = `<tr>${cols.map(([t, , c]) => `<th class="${c || ''}">${c === 'chk' ? '<input type="checkbox" id="sel-all" aria-label="모두 선택">' : esc(t)}</th>`).join('')}</tr>`;
-  $('#a-table tbody').innerHTML = rows.map((d) => `<tr class="click" data-key="${esc(d[KEY[akind]])}">${cols.map(([, f, c]) => `<td class="${c || ''}">${f(d)}</td>`).join('')}</tr>`).join('')
+  const rowCls = (d) => (akind === 'hosts' ? d.overall : akind === 'services' ? d.status : '') || '';
+  $('#a-table tbody').innerHTML = rows.map((d) => `<tr class="click ${['fail', 'warn'].includes(rowCls(d)) ? rowCls(d) : ''}" data-key="${esc(d[KEY[akind]])}">${cols.map(([, f, c]) => `<td class="${c || ''}">${f(d)}</td>`).join('')}</tr>`).join('')
     || `<tr><td colspan="${cols.length}" class="empty">${(A[akind] || []).length ? '조건에 맞는 항목이 없습니다.'
       : '<b>아직 없습니다.</b> "추가"를 누르거나, AI에게 <code>darkfish assets import</code>로 넣게 하세요(형식은 CLAUDE.md).'}</td></tr>`;
   $$('#a-table tbody tr.click').forEach((tr) => tr.addEventListener('click', (e) => {
@@ -512,7 +529,7 @@ function openEdit(kind, doc) {
   openDrawer(`<h3 class="title">${doc ? `${esc(doc[KEY[kind]])} 고치기` : `${name} 추가`}</h3>
     <p class="muted" style="margin:4px 0 0">빈 칸은 저장하면 지워집니다. 저장 전에 전체 자산과 맞는지 검사합니다.</p>
     <form class="edit-form sect" id="edit-form" autocomplete="off">${FIELDS[kind].map((f) => inputFor(f, doc)).join('')}
-      <div class="btns"><button>저장</button>${doc ? '<button type="button" class="danger" id="e-del">지우기</button>' : ''}</div>
+      <div class="btns"><button class="primary">저장</button>${doc ? '<button type="button" class="danger" id="e-del">지우기</button>' : ''}</div>
       <div class="error" id="e-err" role="alert"></div></form>`);
   $('#edit-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -787,7 +804,7 @@ VIEWS.diagnose = async () => {
     return `<li><button data-name="${esc(x.name)}"${x.name === domSel ? ' class="on"' : ''}><b>${esc(x.name)}</b>
       <small>처리 WAS ${x.was.length ? esc(x.was.join(', ')) : '지정 안 됨'}</small>
       <span>${st(w)} <small>${x.last ? esc(fmtTime(x.last.ts)) : ''}</small></span>
-      ${x.last && x.last.cause_node ? `<small>${esc(x.last.cause_node)}: ${esc(x.last.cause_summary)}</small>` : ''}</button></li>`;
+      ${x.last && x.last.cause_node ? `<small class="cause" title="${esc(x.last.cause_summary)}">원인 ${esc(x.last.cause_node)}</small>` : ''}</button></li>`;
   }).join('') || '<li class="empty"><b>도메인이 없습니다.</b> 자산 화면의 도메인 탭에서 추가하세요.</li>';
   $$('#dom-list button').forEach((b) => b.addEventListener('click', () => showDomain(b.dataset.name)));
   if (domSel && d.domains.some((x) => x.name === domSel)) showDomain(domSel, true);
@@ -796,7 +813,7 @@ async function showDomain(name, quiet = false) {
   domSel = name;
   $$('#dom-list button').forEach((b) => b.classList.toggle('on', b.dataset.name === name));
   const last = await api('GET', `/api/diagnose?domain=${encodeURIComponent(name)}`);
-  $('#diag-out').innerHTML = `<div class="actions" style="margin-bottom:12px"><button id="diag-run">진단 실행</button>
+  $('#diag-out').innerHTML = `<div class="actions" style="margin-bottom:12px"><button id="diag-run" class="primary">진단 실행</button>
     <span class="muted">${last.result ? `지난 진단 ${esc(fmtTime(last.ts))}.` : '아직 진단하지 않았습니다.'} 진단은 최대 60초 걸립니다.</span></div><div id="diag-res"></div>`;
   if (last.result) renderDiag(last.result);
   $('#diag-run').addEventListener('click', () => runDiag(name));
@@ -820,7 +837,7 @@ function renderDiag(r) {
       <li class="${esc(s.status)}${s.node === cause ? ' cause' : ''}">
         <details${s.status !== 'ok' ? ' open' : ''}><summary><span class="mark" aria-label="${esc(s.status)}">${MARK[s.status] || '?'}</span>
           <span class="k">${esc(KIND_TEXT[s.kind] || s.kind)}</span> <b>${esc(s.node)}</b> <span class="muted">${esc(s.summary)}</span></summary>
-          ${s.evidence.length ? `<ul>${s.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</details></li>`).join('')}</ol>`;
+          ${s.evidence.length ? `<ul>${s.evidence.map((x) => x.startsWith('확인 명령: ') ? `<li>확인 명령: <code class="fwcmd">${esc(x.slice(7))}</code></li>` : `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</details></li>`).join('')}</ol>`;
 }
 
 // ---------- 승인 대기 ----------
@@ -843,7 +860,7 @@ VIEWS.requests = async () => {
         <dt>종류</dt><dd>${esc(r.script_name)}</dd></dl>
       <pre class="script">${esc(r.script_text)}</pre>
       <label>마스터 비밀번호<input type="password" required></label>
-      <div class="actions"><button type="submit">승인하고 실행</button><button type="button" class="ghost rej">거절</button></div>
+      <div class="actions"><button type="submit" class="primary">승인하고 실행</button><button type="button" class="ghost rej">거절</button></div>
       <p class="note" role="status"></p>
     </form>`).join('') : '<p class="muted">승인을 기다리는 요청이 없습니다.</p>')
     + (done.length ? `<h3 style="margin-top:12px">최근 처리한 요청</h3><div class="table-wrap"><table class="grid"><thead><tr><th>#</th><th>시각</th><th>대상</th><th>상태</th><th>결과</th></tr></thead><tbody>${
