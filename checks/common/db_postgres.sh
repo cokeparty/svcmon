@@ -36,4 +36,4 @@ main() {
   _q "select count(*) from pg_locks where not granted" | awk '/^[0-9]+$/ { printf "db\tlock\t%s\n", $1 }'
 }
 
-[ -n "$SVCMON_NO_MAIN" ] || main
+[ -n "$DARKFISH_NO_MAIN" ] || main

@@ -10,4 +10,4 @@ main() {
       printf "conn\t%s.%s.%s.%s\t%s\t%s.%s.%s.%s\t%s\n", a[1], a[2], a[3], a[4], a[nl], b[1], b[2], b[3], b[4], b[nr] }'
   _ifconfig | awk '$1 == "inet" && $2 != "127.0.0.1" { printf "addr\t%s\n", $2 }'
 }
-[ -n "$SVCMON_NO_MAIN" ] || main
+[ -n "$DARKFISH_NO_MAIN" ] || main

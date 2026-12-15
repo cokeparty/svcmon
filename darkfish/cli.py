@@ -1,4 +1,4 @@
-"""svcmon 명령줄. serve 외의 명령은 실행 중인 serve의 API(127.0.0.1)를 부른다."""
+"""darkfish 명령줄. serve 외의 명령은 실행 중인 serve의 API(127.0.0.1)를 부른다."""
 from __future__ import annotations
 
 import argparse
@@ -23,11 +23,11 @@ class CliError(Exception):
 
 
 def _port() -> int:
-    """SVCMON_PORT → svcmon.ini [web] port → 8700."""
-    if os.environ.get("SVCMON_PORT"):
-        return int(os.environ["SVCMON_PORT"])
+    """DARKFISH_PORT → darkfish.ini [web] port → 8700."""
+    if os.environ.get("DARKFISH_PORT"):
+        return int(os.environ["DARKFISH_PORT"])
     import configparser
-    ini = paths.app_dir() / "svcmon.ini"
+    ini = paths.app_dir() / "darkfish.ini"
     if ini.is_file():
         cp = configparser.ConfigParser()
         cp.read(ini, encoding="utf-8")
@@ -38,7 +38,7 @@ def _port() -> int:
 def api(method: str, path: str, body=None) -> dict:
     data = json.dumps(body).encode("utf-8") if body is not None else (b"{}" if method == "POST" else None)
     req = urllib.request.Request(f"http://127.0.0.1:{_port()}{path}", data=data, method=method,
-                                 headers={"X-Svcmon": "1", "Content-Type": "application/json"})
+                                 headers={"X-Darkfish": "1", "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=600) as r:
             return json.loads(r.read().decode("utf-8"))
@@ -136,7 +136,7 @@ def cmd_run(a) -> int:
     def human(d):
         if d["status"] == "pending":
             print(f"승인 대기 #{d['id']}: 대시보드의 '승인 대기' 화면에서 사람이 승인해야 실행됩니다. "
-                  f"결과는 'svcmon result {d['id']} --wait'로 받으세요.")
+                  f"결과는 'darkfish result {d['id']} --wait'로 받으세요.")
         else:
             _print_results(d.get("results", {}))
 
@@ -272,12 +272,12 @@ def cmd_serve(a) -> int:
     import webbrowser
     port = a.port or _port()
     url = f"http://127.0.0.1:{port}/"
-    os.environ["SVCMON_PORT"] = str(port)
+    os.environ["DARKFISH_PORT"] = str(port)
     try:  # 이미 떠 있으면 브라우저만 연다(exe를 두 번 눌러도 안전)
         api("GET", "/api/state")
         if not a.no_browser:
             webbrowser.open(url)
-        print(f"svcmon이 이미 실행 중입니다: {url}")
+        print(f"darkfish가 이미 실행 중입니다: {url}")
         return 0
     except (OSError, CliError):
         pass
@@ -290,7 +290,7 @@ def cmd_serve(a) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="svcmon", description="에이전트 없이 SSH로 서버·미들웨어 점검")
+    p = argparse.ArgumentParser(prog="darkfish", description="에이전트 없이 SSH로 서버·미들웨어 점검")
     p.add_argument("--demo", action="store_true", help="명령 없이 실행할 때: 데모로 시작")
     p.add_argument("--no-browser", action="store_true", help="명령 없이 실행할 때: 브라우저를 열지 않음")
     p.add_argument("--port", type=int, default=None)
@@ -378,7 +378,7 @@ def main(argv: list[str]) -> int:
     try:
         return a.fn(a)
     except (ConnectionRefusedError, urllib.error.URLError, ConnectionError) as e:
-        print(f"svcmon serve가 실행 중이 아닙니다(127.0.0.1:{_port()}). 먼저 'svcmon serve'를 실행하세요. ({e})", file=sys.stderr)
+        print(f"darkfish serve가 실행 중이 아닙니다(127.0.0.1:{_port()}). 먼저 'darkfish serve'를 실행하세요. ({e})", file=sys.stderr)
         return 3
     except CliError as e:
         print(f"오류: {e}", file=sys.stderr)

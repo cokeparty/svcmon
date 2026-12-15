@@ -69,7 +69,7 @@ def http_check(url: str, timeout: float = 5.0, host_header: str | None = None,
         else:
             conn = http.client.HTTPConnection(host, port, timeout=timeout)
         try:
-            conn.request("GET", path, headers={"Host": host_header or u.netloc, "User-Agent": "svcmon"})
+            conn.request("GET", path, headers={"Host": host_header or u.netloc, "User-Agent": "darkfish"})
             resp = conn.getresponse()
             resp.read(65536)
             status = resp.status

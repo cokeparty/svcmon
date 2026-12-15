@@ -1,7 +1,7 @@
 import json
 
 from conftest import FIX
-from svcmon import cli
+from darkfish import cli
 
 SUMMARY = {"summary": {"ok": 3, "warn": 1, "fail": 0, "unknown": 0},
            "hosts": {"was01": {"status": "ok", "overall": "warn", "group": "민원", "reasons": []}},
@@ -60,7 +60,7 @@ def test_act_cli(monkeypatch, capsys):
 
 
 def test_cli_assets_import_exit_codes(tmp_path, capsys, monkeypatch):
-    monkeypatch.setenv("SVCMON_DB_URL", f"sqlite:///{tmp_path / 'c.db'}")
+    monkeypatch.setenv("DARKFISH_DB_URL", f"sqlite:///{tmp_path / 'c.db'}")
     good = tmp_path / "good.json"
     good.write_text(json.dumps({"hosts": [{"name": "web09", "ip": "10.1.2.39", "os": "linux"}]}), encoding="utf-8")
     assert cli.main(["assets", "import", str(good), "--json"]) == 0
@@ -76,11 +76,11 @@ def test_cli_assets_import_exit_codes(tmp_path, capsys, monkeypatch):
 
 def test_serve_not_running(monkeypatch, capsys):
     monkeypatch.setattr(cli, "api", raise_conn_refused)
-    assert cli.main(["status"]) == 3 and "svcmon serve" in capsys.readouterr().err
+    assert cli.main(["status"]) == 3 and "darkfish serve" in capsys.readouterr().err
 
 
 def test_validate_db(tmp_path, capsys, monkeypatch):
-    monkeypatch.setenv("SVCMON_DB_URL", f"sqlite:///{tmp_path / 'c.db'}")
+    monkeypatch.setenv("DARKFISH_DB_URL", f"sqlite:///{tmp_path / 'c.db'}")
     assert cli.main(["validate"]) == 0 and "이상 없음" in capsys.readouterr().out
 
 
@@ -106,7 +106,7 @@ def test_noarg_opens_browser_when_running(monkeypatch):
 
 
 def test_port_from_ini(tmp_path, monkeypatch):
-    monkeypatch.delenv("SVCMON_PORT", raising=False)
+    monkeypatch.delenv("DARKFISH_PORT", raising=False)
     monkeypatch.setattr(cli.paths, "app_dir", lambda: tmp_path)
-    (tmp_path / "svcmon.ini").write_text("[web]\nport = 8711\n", encoding="utf-8")
+    (tmp_path / "darkfish.ini").write_text("[web]\nport = 8711\n", encoding="utf-8")
     assert cli._port() == 8711

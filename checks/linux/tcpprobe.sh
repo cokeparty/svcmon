@@ -18,4 +18,4 @@ main() {
     printf 'tcp\t%s\t%s\t%s\n' "$h" "$p" "$r"
   done
 }
-[ -n "$SVCMON_NO_MAIN" ] || main
+[ -n "$DARKFISH_NO_MAIN" ] || main

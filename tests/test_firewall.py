@@ -2,11 +2,11 @@ import pytest
 
 from conftest import CHECKS, FIX
 from fakes import ALL_OK, FakeExecutor, FakeProbe, err
-from svcmon.firewall import explain, explain_many
-from svcmon.inventory import load_inventory
-from svcmon.links import run_links
-from svcmon.parse import parse_records
-from svcmon.store import Store
+from darkfish.firewall import explain, explain_many
+from darkfish.inventory import load_inventory
+from darkfish.links import run_links
+from darkfish.parse import parse_records
+from darkfish.store import Store
 from test_collect_scripts import BASH, run_script_with_fakes
 
 INV = load_inventory(FIX / "inv_ok")

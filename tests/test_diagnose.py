@@ -5,10 +5,10 @@ import pytest
 
 from conftest import CHECKS, FIX
 from fakes import ALL_OK, DB_CREDS, FakeCreds, FakeExecutor, FakeProbe
-from svcmon.diagnose import diagnose, order_nodes, pick_cause
-from svcmon.inventory import load_inventory
-from svcmon.model import Host, Service
-from svcmon.store import Store
+from darkfish.diagnose import diagnose, order_nodes, pick_cause
+from darkfish.inventory import load_inventory
+from darkfish.model import Host, Service
+from darkfish.store import Store
 
 INV = load_inventory(FIX / "inv_ok")
 DOMAIN = "minwon.example.go.kr"
@@ -41,7 +41,7 @@ def test_order_nodes_follows_graph_and_members():
 
 
 def test_pick_cause_first_fail():
-    from svcmon.diagnose import Step
+    from darkfish.diagnose import Step
     s = [Step("a", "dns", "ok", "", [], 0), Step("b", "web", "warn", "", [], 0), Step("c", "was", "fail", "x", [], 0),
          Step("d", "db", "fail", "y", [], 0)]
     assert pick_cause(s).node == "c"
@@ -125,7 +125,7 @@ INV_SHARED.domains[DOMAIN] = replace(INV.domains[DOMAIN], was=("was01-portal",))
 
 
 def test_scope_excludes_sibling_was(run_diag):
-    from svcmon.diagnose import scope_nodes
+    from darkfish.diagnose import scope_nodes
     assert scope_nodes(INV_SHARED, INV_SHARED.domains[DOMAIN]) == [
         "waf-ext", "l4-minwon", "web01-nginx", "web02-nginx", "was01-portal", "db01-tibero"]
     d = run_diag(inv=INV_SHARED)
@@ -136,7 +136,7 @@ def test_scope_excludes_sibling_was(run_diag):
 
 
 def test_domain_was_must_be_reachable():
-    from svcmon.inventory import parse_docs
+    from darkfish.inventory import parse_docs
     docs = {"hosts": [{"name": "h1", "ip": "10.0.0.1", "os": "linux"}],
             "services": [{"id": "web", "host": "h1", "type": "nginx", "connects_to": ["a"]},
                          {"id": "a", "host": "h1", "type": "tomcat", "home": "/a"},

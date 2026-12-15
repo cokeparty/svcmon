@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-from svcmon import dpapi
-from svcmon.vault import Credential, Vault, VaultCorrupt, WrongPassword, import_csv
+from darkfish import dpapi
+from darkfish.vault import Credential, Vault, VaultCorrupt, WrongPassword, import_csv
 
 
 def test_roundtrip_and_portable(tmp_path):

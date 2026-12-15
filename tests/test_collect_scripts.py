@@ -9,7 +9,7 @@ import subprocess
 import pytest
 
 from conftest import FIX, ROOT
-from svcmon.parse import parse_records
+from darkfish.parse import parse_records
 
 BASH = shutil.which("bash") or r"C:\Program Files\Git\bin\bash.exe"
 FAKES = {
@@ -25,7 +25,7 @@ def posix(p) -> str:
 def run_script_with_fakes(script: str, fixdir, fakes: dict[str, str], env: dict | None = None, extra: str = "") -> str:
     defs = "; ".join(f"{fn}() {{ cat '{posix(fixdir / f)}'; }}" for fn, f in fakes.items())
     cmd = f". '{posix(ROOT / script)}'; " + (f"{defs}; " if defs else "") + (f"{extra}; " if extra else "") + "main"
-    out = subprocess.run([BASH, "-c", cmd], capture_output=True, env={**os.environ, "SVCMON_NO_MAIN": "1", **(env or {})})
+    out = subprocess.run([BASH, "-c", cmd], capture_output=True, env={**os.environ, "DARKFISH_NO_MAIN": "1", **(env or {})})
     assert out.returncode == 0, out.stderr.decode("utf-8", "replace")
     return out.stdout.decode("utf-8", "replace")
 

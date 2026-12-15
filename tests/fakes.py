@@ -5,9 +5,9 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from svcmon.scripts import script_name
-from svcmon.ssh import RunResult
-from svcmon.vault import Credential
+from darkfish.scripts import script_name
+from darkfish.ssh import RunResult
+from darkfish.vault import Credential
 
 
 def ok(text: str = "") -> RunResult:

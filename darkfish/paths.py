@@ -11,5 +11,5 @@ def app_dir() -> Path:
 
 def static_dir() -> Path:
     if getattr(sys, "frozen", False):
-        return Path(getattr(sys, "_MEIPASS")) / "svcmon" / "static"
+        return Path(getattr(sys, "_MEIPASS")) / "darkfish" / "static"
     return Path(__file__).resolve().parent / "static"

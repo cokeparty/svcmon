@@ -4,11 +4,11 @@ import pytest
 
 from conftest import CHECKS, FIX, ROOT
 from fakes import WAS01_DUP, WAS01_OK, FakeExecutor, rec
-from svcmon.approvals import act, approve, plan_dedupe, reject, submit_run
-from svcmon.inventory import load_inventory
-from svcmon.parse import Proc
-from svcmon.store import Store
-from svcmon.vault import Vault, WrongPassword
+from darkfish.approvals import act, approve, plan_dedupe, reject, submit_run
+from darkfish.inventory import load_inventory
+from darkfish.parse import Proc
+from darkfish.store import Store
+from darkfish.vault import Vault, WrongPassword
 
 INV = load_inventory(FIX / "inv_ok")
 ACTIONS = ROOT / "actions"

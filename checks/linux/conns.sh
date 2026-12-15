@@ -12,4 +12,4 @@ main() {
                 printf "conn\t%s\t%s\t%s\t%s\n", lip, a[nl], rip, b[nr] }'
   _addr | awk '{ for (i=1; i<NF; i++) if ($i=="inet") { split($(i+1), a, "/"); if (a[1] != "127.0.0.1") printf "addr\t%s\n", a[1] } }'
 }
-[ -n "$SVCMON_NO_MAIN" ] || main
+[ -n "$DARKFISH_NO_MAIN" ] || main

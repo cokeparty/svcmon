@@ -1,5 +1,5 @@
 from conftest import FIX, copy_tree, write
-from svcmon.inventory import check_inventory, load_inventory
+from darkfish.inventory import check_inventory, load_inventory
 
 
 def test_load_ok():

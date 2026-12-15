@@ -1,4 +1,4 @@
-from svcmon.parse import parse_records
+from darkfish.parse import parse_records
 
 
 def test_parse_records():

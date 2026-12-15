@@ -1,16 +1,16 @@
-svcmon 켜는 방법
+darkfish 켜는 방법
 ================
 
-svcmon은 서버(Solaris·RHEL·Windows)의 WEB·WAS·DB가 떠 있는지, 서로 연결되는지를
+darkfish는 서버(Solaris·RHEL·Windows)의 WEB·WAS·DB가 떠 있는지, 서로 연결되는지를
 에이전트 없이 SSH로 점검하는 도구입니다. 화면은 웹 브라우저로 봅니다.
 
 
 1. 켜기
 -------
-svcmon.exe를 더블클릭합니다. 브라우저가 열립니다(http://127.0.0.1:8700).
+darkfish.exe를 더블클릭합니다. 브라우저가 열립니다(http://127.0.0.1:8700).
 이미 켜져 있으면 브라우저만 다시 엽니다. 끄려면 검은 창을 닫습니다.
 
-데모로 먼저 보려면 명령 프롬프트에서:  svcmon.exe --demo
+데모로 먼저 보려면 명령 프롬프트에서:  darkfish.exe --demo
 
 
 2. 처음 한 번
@@ -18,7 +18,7 @@ svcmon.exe를 더블클릭합니다. 브라우저가 열립니다(http://127.0.0
 현황 화면의 "시작 순서"를 따라 하면 됩니다.
  (1) 마스터 비밀번호 정하기 — 계정 금고를 여는 비밀번호. 잊으면 저장한 계정을 복구할 수 없습니다.
  (2) 자산 넣기 — 자산 화면에서 "추가", 또는 AI(Claude Code)에게
-     "회사 자산 데이터를 CLAUDE.md 형식으로 바꿔 svcmon assets import로 넣어 줘"라고 시킵니다.
+     "회사 자산 데이터를 CLAUDE.md 형식으로 바꿔 darkfish assets import로 넣어 줘"라고 시킵니다.
  (3) 계정 넣기 — 계정 화면에서 SSH·sudo·DB 계정 저장(CSV 붙여 넣기 가능).
      자산 화면에서 서버를 골라 "접속 계정 지정".
  (4) 접속 시험 — 계정 화면에서 "연결 시험".
@@ -29,13 +29,13 @@ svcmon.exe를 더블클릭합니다. 브라우저가 열립니다(http://127.0.0
 
 3. 원격 DB를 쓰려면 (선택)
 --------------------------
-svcmon.ini.example을 svcmon.ini로 복사해 svcmon.exe 옆에 두고 [db] url에 PostgreSQL 주소를 적습니다.
-없으면 data/svcmon.db(파일 하나)에 저장합니다.
+darkfish.ini.example을 darkfish.ini로 복사해 darkfish.exe 옆에 두고 [db] url에 PostgreSQL 주소를 적습니다.
+없으면 data/darkfish.db(파일 하나)에 저장합니다.
 
 
 4. 다른 사람에게 넘길 때
 ------------------------
-svcmon.exe, checks\, actions\, data\svcmon.db, data\vault.enc, data\known_hosts 를 복사합니다.
+darkfish.exe, checks\, actions\, data\darkfish.db, data\vault.enc, data\known_hosts 를 복사합니다.
 data\local.key 는 빼고 복사합니다. 받는 사람은 마스터 비밀번호로 연 뒤 계정 화면에서 비밀번호를 바꿉니다.
 
 
@@ -44,8 +44,8 @@ data\local.key 는 빼고 복사합니다. 받는 사람은 마스터 비밀번�
 Python 3.12 필요.
     python -m venv .venv
     .venv\Scripts\pip install "paramiko>=3.4,<4" ruamel.yaml dnspython pg8000 pytest pyinstaller
-    .venv\Scripts\python -m svcmon --demo                (실행)
+    .venv\Scripts\python -m darkfish --demo                (실행)
     .venv\Scripts\python -m pytest -q                    (시험)
-    .venv\Scripts\pyinstaller svcmon.spec --noconfirm    (exe 빌드 → dist\svcmon.exe)
+    .venv\Scripts\pyinstaller darkfish.spec --noconfirm    (exe 빌드 → dist\darkfish.exe)
 주의: paramiko는 반드시 3.x (4.x 이상은 Solaris 10 SSH 방식을 지원하지 않음).
 회사망 첫 시험 순서는 docs\smoke-test.md 를 보세요.

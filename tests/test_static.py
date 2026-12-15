@@ -1,7 +1,7 @@
 import re
 
 from test_web import app  # noqa: F401  (fixture)
-from svcmon.web import handle
+from darkfish.web import handle
 
 HOST = {"Host": "127.0.0.1:8700"}
 
@@ -23,14 +23,14 @@ def test_static_assets_and_traversal(app):
 
 
 def test_app_js_sends_header_and_escapes():
-    from svcmon.paths import static_dir
+    from darkfish.paths import static_dir
     js = (static_dir() / "app.js").read_text(encoding="utf-8")
-    assert "'X-Svcmon': '1'" in js
+    assert "'X-Darkfish': '1'" in js
     assert "innerHTML = `" not in js or "esc(" in js
 
 
 def test_new_ui_contract():
-    from svcmon.paths import static_dir
+    from darkfish.paths import static_dir
     html = (static_dir() / "index.html").read_text(encoding="utf-8")
     js = (static_dir() / "app.js").read_text(encoding="utf-8")
     for v in ["status", "assets", "credentials", "links", "diagnose", "requests"]:

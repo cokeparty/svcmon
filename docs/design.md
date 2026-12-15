@@ -1,4 +1,4 @@
-# 서버 점검 도구 설계 (가칭 svcmon)
+# 서버 점검 도구 설계 (가칭 darkfish)
 
 작성 2026-12-14. 상태: 초안. 사용자 답변과 Antigravity(Gemini) 검토 3회(약점 검토, 접근 방식 비교, 빌더 관점 검토)를 반영함.
 
@@ -77,17 +77,17 @@ server-check/
   checks/                 # 검토된 점검 스크립트 (승인 없이 실행 가능)
     linux/  solaris/  common/
   actions/                # 조치 정의 (auto: true 인 것만 자동)
-  data/svcmon.db          # SQLite: 점검 이력, 상태 변화, 승인 대기, 감사 로그
+  data/darkfish.db          # SQLite: 점검 이력, 상태 변화, 승인 대기, 감사 로그
   data/vault.enc          # 비밀번호 금고 (마스터 비밀번호로 암호화, 다른 PC로 전달 가능)
   data/known_hosts        # 서버 SSH 호스트 키 (함께 전달 → 새 PC에서 첫 접속 확인 없음)
   logs/audit.log          # 원격 실행 감사 로그 (추가만 함)
-  svcmon/                 # Python 패키지: engine / web / cli
+  darkfish/                 # Python 패키지: engine / web / cli
 ```
 
 - **원본은 YAML 파일이다.** 인벤토리와 메모는 텍스트라서 사람과 AI가 같은 파일을 고친다. 웹에서 메모를 고치면 주석을 보존하며 YAML에 다시 쓴다(ruamel.yaml).
 - **실행 결과는 SQLite에 쌓는다.** 이력은 30일 보관한다.
-- **프로세스는 하나다.** `svcmon serve`가 웹 서버와 5분 주기 스케줄러를 같이 띄운다. 비밀번호를 복호화해 쓰는 것도 이 프로세스뿐이다(6장).
-- **CLI는 serve의 손님이다.** CLI 명령은 127.0.0.1의 serve API를 호출하는 얇은 클라이언트라서 serve가 떠 있어야 동작한다. 덕분에 Claude Code는 비밀번호를 볼 일이 없고, 승인과 감사 로그도 한 곳에 모인다. 예외로 `svcmon validate`는 파일만 검사하므로 serve 없이 돈다.
+- **프로세스는 하나다.** `darkfish serve`가 웹 서버와 5분 주기 스케줄러를 같이 띄운다. 비밀번호를 복호화해 쓰는 것도 이 프로세스뿐이다(6장).
+- **CLI는 serve의 손님이다.** CLI 명령은 127.0.0.1의 serve API를 호출하는 얇은 클라이언트라서 serve가 떠 있어야 동작한다. 덕분에 Claude Code는 비밀번호를 볼 일이 없고, 승인과 감사 로그도 한 곳에 모인다. 예외로 `darkfish validate`는 파일만 검사하므로 serve 없이 돈다.
 - **5분 주기 점검은 읽기만 한다.** 서버를 바꾸는 일은 `act`/`run` 호출로만 일어난다.
 
 ## 6. 인벤토리 형식 (예시)
@@ -158,11 +158,11 @@ domains:
   3. 받는 사람은 첫 실행 때 그 비밀번호로 금고를 연다. 이어서 "마스터 비밀번호 변경"으로 자기만 아는 비밀번호로 바꾼다(금고 재암호화). 이후 그 사람은 비밀번호 1개만 기억하면 된다.
 - **입력과 변경**
   - 웹 "자격 증명" 화면에서 한다. 쓰기 전용이라 저장된 값은 다시 보여 주지 않고 "설정됨"과 변경 시각만 표시한다.
-  - 처음 한 번은 `svcmon secret import <csv>`로 일괄 입력할 수 있다. 가져온 뒤 원본 CSV를 지우라고 안내한다.
+  - 처음 한 번은 `darkfish secret import <csv>`로 일괄 입력할 수 있다. 가져온 뒤 원본 CSV를 지우라고 안내한다.
 - **분실:** 마스터 비밀번호를 잊으면 금고는 복구할 수 없다. 비밀번호를 다시 입력해야 한다.
 - **노출 금지:** 복호화한 값은 serve 프로세스 메모리 안에서 SSH·sudo·DB 입력에만 쓴다. 디스크, 로그, API 응답, CLI 출력, 화면에는 절대 나오지 않는다. `CLAUDE.md`에 "vault.enc와 local.key를 읽거나 풀지 말 것"을 적는다.
 - **한계:** "기억하기"를 켜 둔 PC에서는 같은 Windows 계정으로 도는 프로그램이 기술적으로 금고를 풀 수 있다. 실수 방지 수준의 보호다.
-- 인벤토리 값(경로, 이름, 패턴)은 스크립트에 끼워 넣기 전에 허용 문자 검사와 셸 인용을 거친다(`svcmon validate`도 같은 검사).
+- 인벤토리 값(경로, 이름, 패턴)은 스크립트에 끼워 넣기 전에 허용 문자 검사와 셸 인용을 거친다(`darkfish validate`도 같은 검사).
 
 **서버 IP는 여러 개일 수 있다.** 관리용(SSH) IP와 서비스용 IP가 다른 서버를 위해, 가벼운 점검 때 각 서버의 모든 NIC IP를 수집한다(`ip -o addr` / `ifconfig -a`). ESTABLISHED 매칭은 이 전체 IP로 한다. `hosts.yaml`의 `ip`는 SSH 접속용이다.
 
@@ -196,7 +196,7 @@ domains:
 
 ## 8. 점검 항목과 판정
 
-### 가벼운 점검 (5분마다 자동, `svcmon status`)
+### 가벼운 점검 (5분마다 자동, `darkfish status`)
 | 점검 | 판정 |
 |---|---|
 | SSH 접속 | 실패하면 서버 장애. 타임아웃과 인증 실패를 구분해 표시 |
@@ -222,7 +222,7 @@ domains:
 | python | 인벤토리의 `match:` 패턴(gunicorn/uwsgi 등)으로 지정 |
 
 ### 무거운 점검 (버튼 또는 CLI)
-1. **연결 점검** (`svcmon links`)
+1. **연결 점검** (`darkfish links`)
    - 실제 연결 관찰: 각 서버의 ESTABLISHED 목록을 서비스 포트와 맞춰 "누가 누구에게 붙어 있나" 그래프를 만든다.
    - 직접 접속 시험: 연결의 **출발지 서버에서** 목적지 포트로 TCP 접속을 시도한다. WEB 서버에서 WAS 포트로, WAS 서버에서 DB 포트로 하는 식이다.
      - 접속 거부(refused)면 "대상 서비스 미기동"으로 본다.
@@ -250,7 +250,7 @@ domains:
 
 ## 9. 도메인 진단 순서
 
-`svcmon diagnose <도메인>`은 고정된 6단계가 아니다. 도메인의 `entry`부터 `connects_to`/`members` 그래프를 따라가며, 만나는 노드의 종류(WAF/L4/WEB/WAS/DB)에 맞는 점검을 실행한다. 경로가 WEB→L4→WAS여도 되고, WAF나 L4가 없는 내부 도메인이어도 된다.
+`darkfish diagnose <도메인>`은 고정된 6단계가 아니다. 도메인의 `entry`부터 `connects_to`/`members` 그래프를 따라가며, 만나는 노드의 종류(WAF/L4/WEB/WAS/DB)에 맞는 점검을 실행한다. 경로가 WEB→L4→WAS여도 되고, WAF나 L4가 없는 내부 도메인이어도 된다.
 - 경로상 모든 노드를 점검한다(전체 60초 이내). 출발점에서 가장 가까운 실패 노드를 "원인 후보"로 표시한다.
 - 각 구간은 그 구간의 **출발지에서** 점검한다.
 - 노드별 점검 내용은 아래 표와 같다.
@@ -296,9 +296,9 @@ domains:
 | `actions/`에서 `auto: true`인 조치 | 필요 없음. 조치 전 조건 확인 필수 |
 | 그 밖의 모든 스크립트(AI가 새로 짠 것 포함), `auto: false` 조치 | **웹 승인 대기 → 사람이 승인해야 실행** |
 
-- `auto: true` 조치는 `svcmon act`나 웹 버튼으로 **호출됐을 때만** 승인 없이 돈다. 5분 주기 점검은 문제를 찾아도 조치하지 않고 화면에 "조치 가능" 표시만 한다.
+- `auto: true` 조치는 `darkfish act`나 웹 버튼으로 **호출됐을 때만** 승인 없이 돈다. 5분 주기 점검은 문제를 찾아도 조치하지 않고 화면에 "조치 가능" 표시만 한다.
 - 승인 버튼은 **마스터 비밀번호 재입력**을 요구한다. 따로 PIN을 두지 않아 사람이 기억할 비밀번호는 하나뿐이다. Claude Code는 같은 PC에서 로컬 API를 부를 수 있으므로, 이 비밀번호가 있어야 AI가 스스로 승인하는 실수를 막을 수 있다. 이건 실수 방지 장치다. 같은 Windows 계정 안에서 완전한 격리는 아니다. `CLAUDE.md`에도 "승인 API를 부르지 말 것, actions/를 고치지 말 것"을 적는다.
-- 승인은 프로그램 안에서 한다. AI 쪽 설정에 의존하지 않는다. `svcmon run <스크립트> --targets <대상>`은 바로 실행하지 않고 승인 대기 번호를 돌려준다. 사람이 웹에서 승인하면 실행되고, Claude Code는 `svcmon result <번호> --wait`로 결과를 받는다.
+- 승인은 프로그램 안에서 한다. AI 쪽 설정에 의존하지 않는다. `darkfish run <스크립트> --targets <대상>`은 바로 실행하지 않고 승인 대기 번호를 돌려준다. 사람이 웹에서 승인하면 실행되고, Claude Code는 `darkfish result <번호> --wait`로 결과를 받는다.
 - 같은 내용(해시)의 스크립트는 한 번 승인하면 다시 묻지 않는다. 자주 쓰는 스크립트는 `checks/`로 옮겨 정식 점검으로 만든다.
 - 조치 정의 예: 중복 톰캣 정리
   - 조건: 같은 catalina.base 프로세스가 2개 이상이고, 그중 정확히 1개가 선언 포트를 LISTEN 중
@@ -310,23 +310,23 @@ domains:
 
 ## 12. 자산 목록 가져오기와 자동 탐색
 
-- `svcmon import-excel <파일> --map <열매핑.yaml>`: 엑셀 열을 hosts 필드에 대응시켜 `inventory/imported.yaml` 초안을 만든다. 기존 인벤토리를 덮어쓰지 않는다.
-- `svcmon discover [대상]`: 서버마다 LISTEN 포트와 그 포트를 쥔 프로세스 명령줄을 모은다. 8장의 판별 규칙으로 미들웨어 종류와 home을 추정해 `inventory/discovered.yaml`을 만든다.
+- `darkfish import-excel <파일> --map <열매핑.yaml>`: 엑셀 열을 hosts 필드에 대응시켜 `inventory/imported.yaml` 초안을 만든다. 기존 인벤토리를 덮어쓰지 않는다.
+- `darkfish discover [대상]`: 서버마다 LISTEN 포트와 그 포트를 쥔 프로세스 명령줄을 모은다. 8장의 판별 규칙으로 미들웨어 종류와 home을 추정해 `inventory/discovered.yaml`을 만든다.
 - 차이 보고: 엑셀·인벤토리·탐색 결과를 비교해 "목록에만 있음 / 서버에만 있음 / 정보 다름"을 보여 준다. 반영 여부는 사람이나 AI가 YAML을 고쳐 결정한다.
 
 ## 13. CLI (사람과 Claude Code 공용)
 
 | 명령 | 하는 일 |
 |---|---|
-| `svcmon serve` | 웹 + 5분 스케줄러 |
-| `svcmon status [--group/--host/--failed]` | 가벼운 점검 실행 또는 최신 결과 |
-| `svcmon links` | 연결 점검 |
-| `svcmon diagnose <도메인>` | 도메인 진단 |
-| `svcmon discover`, `svcmon import-excel` | 12장 |
-| `svcmon run`, `svcmon result`, `svcmon act` | 11장 |
-| `svcmon secret check` | 인벤토리가 참조하는 자격 증명 이름에 값이 다 있는지 확인(값은 출력하지 않음) |
-| `svcmon secret import <csv>` | 자격 증명 일괄 입력(처음 한 번용) |
-| `svcmon validate` | 인벤토리 형식·참조 오류 검사 |
+| `darkfish serve` | 웹 + 5분 스케줄러 |
+| `darkfish status [--group/--host/--failed]` | 가벼운 점검 실행 또는 최신 결과 |
+| `darkfish links` | 연결 점검 |
+| `darkfish diagnose <도메인>` | 도메인 진단 |
+| `darkfish discover`, `darkfish import-excel` | 12장 |
+| `darkfish run`, `darkfish result`, `darkfish act` | 11장 |
+| `darkfish secret check` | 인벤토리가 참조하는 자격 증명 이름에 값이 다 있는지 확인(값은 출력하지 않음) |
+| `darkfish secret import <csv>` | 자격 증명 일괄 입력(처음 한 번용) |
+| `darkfish validate` | 인벤토리 형식·참조 오류 검사 |
 
 - 모든 조회 명령은 `--json`을 지원한다. 스키마는 문서로 고정한다.
 - 종료 코드: 0 정상, 1 경고, 2 장애, 3 실행 오류.
@@ -336,8 +336,8 @@ domains:
 - 프로젝트 루트의 `CLAUDE.md`에 아래를 적는다: 명령 목록과 JSON 예시, 인벤토리 형식, 점검 스크립트 템플릿(머리 주석 `# os:`, `# needs:`, 출력 레코드 형식), 규칙(자격 증명 파일 건드리지 않기, 새 스크립트는 `run`으로 승인받기).
 - 기대 흐름:
   1. 사용자가 "민원포털 안 열려"라고 말한다.
-  2. Claude Code가 `svcmon diagnose ... --json`을 실행한다.
-  3. 필요하면 추가 점검 스크립트를 짜서 `svcmon run`으로 승인을 요청한다.
+  2. Claude Code가 `darkfish diagnose ... --json`을 실행한다.
+  3. 필요하면 추가 점검 스크립트를 짜서 `darkfish run`으로 승인을 요청한다.
   4. 사람이 웹에서 승인하면 Claude Code가 결과를 해석한다.
 
 ## 15. 시험

@@ -11,18 +11,18 @@ from urllib.parse import unquote, urlsplit
 
 
 def resolve_url(app_dir: Path, data_dir: Path, demo: bool = False) -> str:
-    """SVCMON_DB_URL → svcmon.ini [db] url → data/(demo-)svcmon.db 순서."""
-    env = os.environ.get("SVCMON_DB_URL")
+    """DARKFISH_DB_URL → darkfish.ini [db] url → data/(demo-)darkfish.db 순서."""
+    env = os.environ.get("DARKFISH_DB_URL")
     if env:
         return env
-    ini = Path(app_dir) / "svcmon.ini"
+    ini = Path(app_dir) / "darkfish.ini"
     if ini.is_file() and not demo:
         cp = configparser.ConfigParser()
         cp.read(ini, encoding="utf-8")
         url = cp.get("db", "url", fallback="").strip()
         if url:
             return url
-    return f"sqlite:///{Path(data_dir) / (('demo-' if demo else '') + 'svcmon.db')}"
+    return f"sqlite:///{Path(data_dir) / (('demo-' if demo else '') + 'darkfish.db')}"
 
 
 class Conn:

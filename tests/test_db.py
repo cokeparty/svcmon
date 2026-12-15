@@ -1,4 +1,4 @@
-from svcmon import db
+from darkfish import db
 
 
 def test_sqlite_roundtrip(tmp_path):
@@ -17,9 +17,9 @@ def test_qmark_translated_for_pg():
 
 
 def test_resolve_url_order(tmp_path, monkeypatch):
-    monkeypatch.delenv("SVCMON_DB_URL", raising=False)
-    assert db.resolve_url(tmp_path, tmp_path / "data", demo=True) == f"sqlite:///{tmp_path / 'data' / 'demo-svcmon.db'}"
-    (tmp_path / "svcmon.ini").write_text("[db]\nurl = postgresql://u:p@h:5432/d\n", encoding="utf-8")
+    monkeypatch.delenv("DARKFISH_DB_URL", raising=False)
+    assert db.resolve_url(tmp_path, tmp_path / "data", demo=True) == f"sqlite:///{tmp_path / 'data' / 'demo-darkfish.db'}"
+    (tmp_path / "darkfish.ini").write_text("[db]\nurl = postgresql://u:p@h:5432/d\n", encoding="utf-8")
     assert db.resolve_url(tmp_path, tmp_path / "data") == "postgresql://u:p@h:5432/d"
-    monkeypatch.setenv("SVCMON_DB_URL", "sqlite:///z.db")
+    monkeypatch.setenv("DARKFISH_DB_URL", "sqlite:///z.db")
     assert db.resolve_url(tmp_path, tmp_path / "data") == "sqlite:///z.db"

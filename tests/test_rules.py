@@ -1,6 +1,6 @@
-from svcmon.model import DbSpec, Service
-from svcmon.parse import Proc
-from svcmon.rules import judge, match_procs, zombies
+from darkfish.model import DbSpec, Service
+from darkfish.parse import Proc
+from darkfish.rules import judge, match_procs, zombies
 
 
 def P(pid, args, user="tomcat", stat="S", ppid=1):

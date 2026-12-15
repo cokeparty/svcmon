@@ -45,7 +45,7 @@ def sh_quote(s: str) -> str:
 
 
 def render(script: Script, params: dict[str, str], secrets: dict[str, str] | None = None) -> str:
-    lines = [f"# svcmon:{script.name}"]
+    lines = [f"# darkfish:{script.name}"]
     for k, v in params.items():
         if not VAR_NAME.match(k):
             raise ValueError(f"변수 이름 오류: {k!r}")
@@ -62,7 +62,7 @@ def render(script: Script, params: dict[str, str], secrets: dict[str, str] | Non
 
 def script_name(text: str) -> str | None:
     first = text.split("\n", 1)[0]
-    return first[len("# svcmon:"):] if first.startswith("# svcmon:") else None
+    return first[len("# darkfish:"):] if first.startswith("# darkfish:") else None
 
 
 def script_hash(text: str) -> str:

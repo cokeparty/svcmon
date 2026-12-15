@@ -1,12 +1,12 @@
 import pytest
 
-from svcmon.scripts import Script, load_script, render, script_hash, sh_quote
+from darkfish.scripts import Script, load_script, render, script_hash, sh_quote
 
 
 def test_render_quotes_and_validates():
     s = Script("x", "linux", False, "echo $PORTS\n")
     out = render(s, {"PORTS": "8080,8009"}, {"DBPASS": "a'b$c"})
-    assert out.startswith("# svcmon:x\nPORTS='8080,8009'\nDBPASS='a'" + "\\''b$c'\n")
+    assert out.startswith("# darkfish:x\nPORTS='8080,8009'\nDBPASS='a'" + "\\''b$c'\n")
     assert out.endswith("echo $PORTS\n")
 
 

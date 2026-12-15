@@ -2,7 +2,7 @@ import os
 import subprocess
 
 from conftest import ROOT
-from svcmon.parse import parse_records
+from darkfish.parse import parse_records
 from test_collect_scripts import BASH, posix
 
 

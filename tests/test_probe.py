@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from svcmon.probe import http_check, resolve, tcp_check, tls_days_left
+from darkfish.probe import http_check, resolve, tcp_check, tls_days_left
 
 
 def free_port():

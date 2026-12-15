@@ -32,4 +32,4 @@ _convert() {
 
 main() { _sql | _convert; }
 
-[ -n "$SVCMON_NO_MAIN" ] || main
+[ -n "$DARKFISH_NO_MAIN" ] || main

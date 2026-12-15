@@ -10,15 +10,15 @@ import pytest
 
 from conftest import CHECKS, FIX, ROOT, write
 from fakes import WAS01_DUP, FakeCreds, FakeExecutor, rec
-from svcmon.approvals import act, approve, submit_run
-from svcmon.dbcheck import db_job
-from svcmon.inventory import check_inventory, load_inventory
-from svcmon.model import Service
-from svcmon.rules import match_procs
-from svcmon.parse import Proc, parse_records
-from svcmon.ssh import Executor, remote_command
-from svcmon.store import Store
-from svcmon.vault import Credential, Vault
+from darkfish.approvals import act, approve, submit_run
+from darkfish.dbcheck import db_job
+from darkfish.inventory import check_inventory, load_inventory
+from darkfish.model import Service
+from darkfish.rules import match_procs
+from darkfish.parse import Proc, parse_records
+from darkfish.ssh import Executor, remote_command
+from darkfish.store import Store
+from darkfish.vault import Credential, Vault
 from test_collect_scripts import BASH, posix
 from test_ssh import INV as SSH_INV, make_executor
 
@@ -131,7 +131,7 @@ def test_act_reports_real_result(store):
     r = act(INV, ex, store, CHECKS, ACTIONS, "dedupe-tomcat", "was01-portal", "cli")
     assert r["status"] == "done" and r["detail"]["killed"] == [["2290", "KILL"]]
     assert ex.timeouts[-1] >= 45
-    from svcmon.ssh import RunResult
+    from darkfish.ssh import RunResult
     bad = RunResult("", True, 1, "sudo: not allowed\n", None, 0.0)
     ex2 = FakeExecutor({"was01": WAS01_DUP}, by_script={**OWNERS, ("was01", "killpids"): bad})
     assert act(INV, ex2, store, CHECKS, ACTIONS, "dedupe-tomcat", "was01-portal", "cli")["status"] == "error"

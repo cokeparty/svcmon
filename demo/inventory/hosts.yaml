@@ -1,4 +1,4 @@
-# 데모용 인벤토리 (svcmon serve --demo)
+# 데모용 인벤토리 (darkfish serve --demo)
 defaults:
   credential: demo-ssh
 hosts:

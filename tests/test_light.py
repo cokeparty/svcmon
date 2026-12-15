@@ -2,9 +2,9 @@ import pytest
 
 from conftest import CHECKS, FIX, copy_tree, write
 from fakes import WAS01_DUP, WAS01_OK, FakeExecutor, FakeProbe, err, ok, rec
-from svcmon.inventory import load_inventory
-from svcmon.light import check_hosts, check_services, run_light
-from svcmon.store import Store
+from darkfish.inventory import load_inventory
+from darkfish.light import check_hosts, check_services, run_light
+from darkfish.store import Store
 
 INV = load_inventory(FIX / "inv_ok")
 

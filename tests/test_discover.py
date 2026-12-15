@@ -2,8 +2,8 @@ import json
 
 from conftest import CHECKS, FIX, copy_tree
 from fakes import WAS01_DUP, FakeExecutor, rec
-from svcmon.discover import classify_process, discover, unregistered, write_drafts
-from svcmon.inventory import load_inventory
+from darkfish.discover import classify_process, discover, unregistered, write_drafts
+from darkfish.inventory import load_inventory
 
 INV = load_inventory(FIX / "inv_ok")
 

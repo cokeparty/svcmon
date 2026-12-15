@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>darkfish</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23111a22'/%3E%3Crect x='3' y='10' width='3' height='3' fill='%231d7a4a'/%3E%3Crect x='7' y='10' width='3' height='3' fill='%231d7a4a'/%3E%3Crect x='11' y='10' width='3' height='3' fill='%23c0392b'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="lock" class="lock" hidden>
+  <form id="lock-form" class="lock-box" autocomplete="off">
+    <h1>darkfish</h1>
+    <p id="lock-msg" class="muted">마스터 비밀번호로 잠금을 푸세요.</p>
+    <label>마스터 비밀번호<input type="password" id="lock-pw" required></label>
+    <label id="lock-pw2-row" hidden>한 번 더 입력<input type="password" id="lock-pw2"></label>
+    <label id="lock-remember-row" class="check"><input type="checkbox" id="lock-remember"> 이 PC에서 기억하기</label>
+    <button type="submit" id="lock-btn">잠금 해제</button>
+    <p class="error" id="lock-err" role="alert"></p>
+  </form>
+</div>
+
+<div id="shell" hidden>
+  <header class="top">
+    <a class="brand" href="#/status">darkfish<span id="demo-badge" class="tag" hidden>데모</span></a>
+    <nav class="tabs" aria-label="화면">
+      <a href="#/status" data-view="status">현황</a>
+      <a href="#/assets" data-view="assets">자산</a>
+      <a href="#/credentials" data-view="credentials">계정</a>
+      <a href="#/links" data-view="links">연결 지도</a>
+      <a href="#/diagnose" data-view="diagnose">도메인</a>
+      <a href="#/requests" data-view="requests">승인 대기<span id="pending-count" class="count" hidden></span></a>
+    </nav>
+    <div class="top-right">
+      <span id="top-sum" class="top-sum"></span>
+      <button type="button" class="icon" id="help-open" aria-label="도움말" title="도움말">?</button>
+    </div>
+  </header>
+  <div id="inv-errors" class="errbar" role="alert" hidden></div>
+
+  <main>
+    <section id="view-status" class="view" hidden>
+      <div class="view-head">
+        <div><h2>현황</h2><p class="sub" id="status-ts"></p></div>
+        <div class="actions">
+          <label class="inline-label">업무 <select id="f-group"></select></label>
+          <button id="status-run">지금 점검</button>
+        </div>
+      </div>
+      <div id="setup-box"></div>
+      <div id="problems"></div>
+      <div class="legend-strip" aria-hidden="true">
+        <span>표시등 순서</span><span><i class="lamp ok"></i>SSH 접속</span><span><i class="lamp ok"></i>서비스</span><span><i class="lamp ok"></i>연결</span>
+        <span><i class="lamp idle"></i>미확인·없음</span>
+      </div>
+      <div id="racks"></div>
+    </section>
+
+    <section id="view-assets" class="view" hidden>
+      <div class="view-head">
+        <div><h2>자산</h2></div>
+        <div class="actions">
+          <button class="ghost" id="facts-run">자산 정보 수집</button>
+          <button id="asset-add">추가</button>
+        </div>
+      </div>
+      <div class="subtabs" role="tablist">
+        <button role="tab" data-kind="hosts" class="on">서버</button>
+        <button role="tab" data-kind="services">서비스</button>
+        <button role="tab" data-kind="devices">장비(L4·WAF)</button>
+        <button role="tab" data-kind="domains">도메인</button>
+      </div>
+      <div class="toolbar">
+        <input type="search" id="a-q" placeholder="이름·IP·용도 검색" aria-label="검색">
+        <select id="a-group" aria-label="업무"></select>
+        <span id="bulk" class="bulk" hidden>
+          <span id="bulk-n"></span>
+          <select id="bulk-cred" aria-label="접속 계정"></select>
+          <button class="ghost" id="bulk-apply">접속 계정 지정</button>
+        </span>
+        <span class="note" id="a-msg" role="status"></span>
+      </div>
+      <div class="table-wrap"><table class="grid" id="a-table"><thead></thead><tbody></tbody></table></div>
+    </section>
+
+    <section id="view-credentials" class="view" hidden>
+      <div class="view-head">
+        <div><h2>계정</h2><p class="sub">비밀번호는 이 PC 금고(vault.enc)에만 암호화해 두고, 화면에 다시 보여 주지 않습니다.</p></div>
+      </div>
+      <div id="cred-missing"></div>
+      <div class="table-wrap"><table class="grid" id="cred-table">
+        <thead><tr><th>이름</th><th>사용자</th><th>비밀번호</th><th>키</th><th>쓰는 곳</th><th>수정</th><th>접속 시험</th></tr></thead>
+        <tbody></tbody></table></div>
+      <div class="cols">
+        <form id="cred-form" class="card-form" autocomplete="off">
+          <h3>계정 추가·수정</h3>
+          <label>이름 (자산의 접속 계정 칸에 쓰는 이름)<input id="c-name" required pattern="[A-Za-z0-9_.\-]+"></label>
+          <label>사용자<input id="c-user" required></label>
+          <label>비밀번호 (비우면 기존 값 유지)<input id="c-pw" type="password"></label>
+          <label>SSH 개인 키 (선택)<textarea id="c-key" rows="3"></textarea></label>
+          <label>키 암호 (선택)<input id="c-keypass" type="password"></label>
+          <button>저장</button>
+          <p class="note" id="cred-msg" role="status"></p>
+        </form>
+        <form id="csv-form" class="card-form" autocomplete="off">
+          <h3>CSV로 한 번에</h3>
+          <p class="muted">첫 줄 <code>name,user,password</code></p>
+          <textarea id="csv-text" rows="7" spellcheck="false" placeholder="name,user,password&#10;ops-ssh,darkfish,..."></textarea>
+          <button>붙여 넣은 계정 저장</button>
+          <p class="note" id="csv-msg" role="status"></p>
+        </form>
+        <form id="master-form" class="card-form" autocomplete="off">
+          <h3>마스터 비밀번호 바꾸기</h3>
+          <p class="muted">금고를 넘겨받은 사람이 자기 비밀번호로 바꿀 때 씁니다.</p>
+          <label>지금 비밀번호<input id="m-old" type="password" required></label>
+          <label>새 비밀번호<input id="m-new" type="password" required></label>
+          <label>새 비밀번호 확인<input id="m-new2" type="password" required></label>
+          <button>바꾸기</button>
+          <p class="note" id="master-msg" role="status"></p>
+        </form>
+      </div>
+    </section>
+
+    <section id="view-links" class="view" hidden>
+      <div class="view-head">
+        <div><h2>연결 지도</h2><p class="sub" id="links-ts"></p></div>
+        <div class="actions">
+          <label class="inline-label">업무 <select id="m-group"></select></label>
+          <input type="search" id="m-q" placeholder="서비스·서버 찾기" aria-label="지도에서 찾기" list="m-ids">
+          <datalist id="m-ids"></datalist>
+          <button class="ghost" id="m-all" hidden>전체 보기</button>
+          <button id="links-run">연결 점검 실행</button>
+        </div>
+      </div>
+      <p class="hint" id="m-hint">노드를 누르면 정보가, 두 번 누르면 그 노드에 이어진 경로만 보입니다.</p>
+      <div class="legend" id="links-legend"></div>
+      <div id="links-graph" class="graph"></div>
+      <div id="links-suggest"></div>
+    </section>
+
+    <section id="view-diagnose" class="view" hidden>
+      <div class="view-head">
+        <div><h2>도메인</h2><p class="sub">DNS부터 DB까지 구간마다 점검해 처음 끊긴 곳을 짚습니다.</p></div>
+      </div>
+      <div class="split">
+        <ul id="dom-list" class="dom-list"></ul>
+        <div id="diag-out" class="diag-out"><p class="muted">왼쪽에서 도메인을 고르세요.</p></div>
+      </div>
+    </section>
+
+    <section id="view-requests" class="view" hidden>
+      <div class="view-head">
+        <div><h2>승인 대기</h2><p class="sub">AI·명령줄이 요청한 실행입니다. 내용을 읽고 마스터 비밀번호로 승인합니다.</p></div>
+      </div>
+      <div id="req-list" class="req"></div>
+    </section>
+  </main>
+</div>
+
+<aside id="drawer" class="drawer" hidden aria-label="상세">
+  <button type="button" class="close" id="drawer-close" aria-label="닫기">×</button>
+  <div id="drawer-body"></div>
+</aside>
+
+<div id="help-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
+  <div class="modal-box">
+    <button type="button" class="close" id="help-close" aria-label="닫기">×</button>
+    <h2 id="help-title">도움말</h2>
+    <div id="help-body"></div>
+  </div>
+</div>
+
+<script src="/static/cytoscape.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

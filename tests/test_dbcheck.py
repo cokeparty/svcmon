@@ -1,9 +1,9 @@
 from conftest import CHECKS, FIX
 from fakes import FakeCreds, FakeExecutor, err
-from svcmon.dbcheck import db_job, parse_db, run_db
-from svcmon.inventory import load_inventory
-from svcmon.parse import parse_records
-from svcmon.vault import Credential
+from darkfish.dbcheck import db_job, parse_db, run_db
+from darkfish.inventory import load_inventory
+from darkfish.parse import parse_records
+from darkfish.vault import Credential
 from test_collect_scripts import run_script_with_fakes
 
 INV = load_inventory(FIX / "inv_ok")

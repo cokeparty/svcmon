@@ -2,10 +2,10 @@ import pytest
 
 from conftest import CHECKS, FIX
 from fakes import ALL_OK, FakeExecutor, FakeProbe, err, rec
-from svcmon.inventory import load_inventory
-from svcmon.links import classify, declared_edges, extract_targets, observed_pairs, run_links
-from svcmon.parse import Collect
-from svcmon.store import Store
+from darkfish.inventory import load_inventory
+from darkfish.links import classify, declared_edges, extract_targets, observed_pairs, run_links
+from darkfish.parse import Collect
+from darkfish.store import Store
 
 INV = load_inventory(FIX / "inv_ok")
 

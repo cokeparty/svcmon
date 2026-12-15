@@ -2,9 +2,9 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "svcmon-demo",
+      "name": "darkfish-demo",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-c", "from svcmon.web import App, serve; from svcmon.paths import app_dir; serve(App(app_dir(), demo=True))"],
+      "runtimeArgs": ["-c", "from darkfish.web import App, serve; from darkfish.paths import app_dir; serve(App(app_dir(), demo=True))"],
       "port": 8700
     }
   ]

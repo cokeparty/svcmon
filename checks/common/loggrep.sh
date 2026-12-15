@@ -22,4 +22,4 @@ main() {
     done
   done
 }
-[ -n "$SVCMON_NO_MAIN" ] || main
+[ -n "$DARKFISH_NO_MAIN" ] || main

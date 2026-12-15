@@ -3,9 +3,9 @@ from dataclasses import dataclass
 
 import paramiko
 
-from svcmon.model import Host, Inventory
-from svcmon.ssh import Executor, remote_command, stdin_payload
-from svcmon.vault import Credential
+from darkfish.model import Host, Inventory
+from darkfish.ssh import Executor, remote_command, stdin_payload
+from darkfish.vault import Credential
 
 
 @dataclass

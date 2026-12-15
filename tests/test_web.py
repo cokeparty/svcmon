@@ -4,9 +4,9 @@ import pytest
 
 from conftest import CHECKS, FIX, ROOT, copy_tree
 from fakes import ALL_OK, FakeExecutor
-from svcmon.web import App, handle, scheduler_tick
+from darkfish.web import App, handle, scheduler_tick
 
-H = {"Host": "127.0.0.1:8700", "X-Svcmon": "1", "Content-Type": "application/json"}
+H = {"Host": "127.0.0.1:8700", "X-Darkfish": "1", "Content-Type": "application/json"}
 
 
 def j(d) -> bytes:
@@ -189,7 +189,7 @@ def test_discover_endpoint(unlocked_app):
 
 
 def test_app_reloads_on_rev_change(unlocked_app):
-    from svcmon import assets
+    from darkfish import assets
     assert assets.apply(unlocked_app.store, {"hosts": [{"name": "new01", "ip": "10.9.9.9", "os": "linux"}]})["errors"] == []
     handle(unlocked_app, "GET", "/api/status", H, b"")
     assert "new01" in unlocked_app.inv.hosts
@@ -201,7 +201,7 @@ def test_demo_status(demo_app):
 
 
 def test_memo_shows_immediately(unlocked_app):
-    from svcmon import assets
+    from darkfish import assets
     handle(unlocked_app, "POST", "/api/status/run", H, b"{}")
     assert assets.apply(unlocked_app.store, {"hosts": [{"name": "was01", "memo": "새 메모"}],
                                              "services": [{"id": "was01-portal", "purpose": "새 용도"}]})["errors"] == []

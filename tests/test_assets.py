@@ -3,8 +3,8 @@ import json
 import pytest
 
 from conftest import FIX, copy_tree
-from svcmon import assets
-from svcmon.store import Store
+from darkfish import assets
+from darkfish.store import Store
 
 BASE = {"hosts": [{"name": "web01", "ip": "10.0.0.1", "os": "linux", "memo": "웹"},
                   {"name": "was01", "ip": "10.0.0.2", "os": "linux"}],

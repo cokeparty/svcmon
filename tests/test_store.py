@@ -3,16 +3,16 @@ import time
 
 import pytest
 
-from svcmon.store import Store
+from darkfish.store import Store
 
 
 @pytest.fixture(params=["sqlite", "pg"])
 def s(request, tmp_path):
     if request.param == "sqlite":
         return Store(tmp_path / "d.db")
-    url = os.environ.get("SVCMON_TEST_PG")
+    url = os.environ.get("DARKFISH_TEST_PG")
     if not url:
-        pytest.skip("SVCMON_TEST_PG 없음")
+        pytest.skip("DARKFISH_TEST_PG 없음")
     st = Store(url)
     for t in ("results", "latest", "events", "requests", "approved_hashes", "assets", "meta"):
         st.db.q(f"DELETE FROM {t}")

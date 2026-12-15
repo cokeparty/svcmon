@@ -1,5 +1,5 @@
 import sys
 
-from svcmon.cli import main
+from darkfish.cli import main
 
 sys.exit(main(sys.argv[1:]))
