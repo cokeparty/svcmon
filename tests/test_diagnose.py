@@ -92,7 +92,7 @@ def test_missing_db_credential_is_not_failure(tmp_path):
     d = diagnose(INV, FakeExecutor(results=ALL_OK), Store(tmp_path / "d.db"), FakeCreds({}), CHECKS,
                  DOMAIN, probe_mod=FakeProbe(resolve=["203.0.113.10"]))
     s = step(d, "db01-tibero")
-    assert s["status"] == "warn" and "자격 증명" in s["summary"]
+    assert s["status"] == "warn" and "금고에 없습니다" in s["summary"]
 
 
 def test_deadline_respected(run_diag):

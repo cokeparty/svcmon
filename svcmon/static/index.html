@@ -50,14 +50,15 @@
       <div id="setup-box"></div>
       <div id="problems"></div>
       <div class="legend-strip" aria-hidden="true">
-        <span><i class="seg ok"></i><i class="seg ok"></i><i class="seg ok"></i> 칸 순서: SSH 접속, 서비스, 연결</span>
+        <span>표시등 순서</span><span><i class="lamp ok"></i>SSH 접속</span><span><i class="lamp ok"></i>서비스</span><span><i class="lamp ok"></i>연결</span>
+        <span><i class="lamp idle"></i>미확인·없음</span>
       </div>
       <div id="racks"></div>
     </section>
 
     <section id="view-assets" class="view" hidden>
       <div class="view-head">
-        <div><h2>자산</h2><p class="sub">서버·서비스·장비·도메인. 행을 누르면 고칠 수 있습니다.</p></div>
+        <div><h2>자산</h2></div>
         <div class="actions">
           <button class="ghost" id="facts-run">자산 정보 수집</button>
           <button id="asset-add">추가</button>
@@ -84,7 +85,7 @@
 
     <section id="view-credentials" class="view" hidden>
       <div class="view-head">
-        <div><h2>계정</h2><p class="sub">SSH·sudo·DB 계정은 이 PC의 금고(vault.enc)에 암호화해 둡니다. 비밀번호는 화면에 다시 나오지 않습니다.</p></div>
+        <div><h2>계정</h2><p class="sub">비밀번호는 이 PC 금고(vault.enc)에만 암호화해 두고, 화면에 다시 보여 주지 않습니다.</p></div>
       </div>
       <div id="cred-missing"></div>
       <div class="table-wrap"><table class="grid" id="cred-table">
@@ -102,15 +103,15 @@
           <p class="note" id="cred-msg" role="status"></p>
         </form>
         <form id="csv-form" class="card-form" autocomplete="off">
-          <h3>여러 개 한 번에</h3>
-          <p class="muted">첫 줄은 <code>name,user,password</code>입니다. 붙여 넣고 저장하면 금고에만 들어갑니다.</p>
+          <h3>CSV로 한 번에</h3>
+          <p class="muted">첫 줄 <code>name,user,password</code></p>
           <textarea id="csv-text" rows="7" spellcheck="false" placeholder="name,user,password&#10;ops-ssh,svcmon,..."></textarea>
           <button>붙여 넣은 계정 저장</button>
           <p class="note" id="csv-msg" role="status"></p>
         </form>
         <form id="master-form" class="card-form" autocomplete="off">
           <h3>마스터 비밀번호 바꾸기</h3>
-          <p class="muted">금고를 다른 사람에게 넘길 때, 받는 사람이 자기 비밀번호로 바꿉니다.</p>
+          <p class="muted">금고를 넘겨받은 사람이 자기 비밀번호로 바꿀 때 씁니다.</p>
           <label>지금 비밀번호<input id="m-old" type="password" required></label>
           <label>새 비밀번호<input id="m-new" type="password" required></label>
           <label>새 비밀번호 확인<input id="m-new2" type="password" required></label>
@@ -139,7 +140,7 @@
 
     <section id="view-diagnose" class="view" hidden>
       <div class="view-head">
-        <div><h2>도메인</h2><p class="sub">도메인을 누르면 DNS부터 DB까지 구간마다 점검해 처음 끊긴 곳을 짚습니다.</p></div>
+        <div><h2>도메인</h2><p class="sub">DNS부터 DB까지 구간마다 점검해 처음 끊긴 곳을 짚습니다.</p></div>
       </div>
       <div class="split">
         <ul id="dom-list" class="dom-list"></ul>
@@ -149,7 +150,7 @@
 
     <section id="view-requests" class="view" hidden>
       <div class="view-head">
-        <div><h2>승인 대기</h2><p class="sub">AI나 명령줄이 요청한 스크립트와 조치입니다. 내용을 읽고 마스터 비밀번호로 승인합니다.</p></div>
+        <div><h2>승인 대기</h2><p class="sub">AI·명령줄이 요청한 실행입니다. 내용을 읽고 마스터 비밀번호로 승인합니다.</p></div>
       </div>
       <div id="req-list" class="req"></div>
     </section>

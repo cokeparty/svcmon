@@ -30,7 +30,8 @@ const fail = (err) => { if (!(err instanceof Locked)) alert(err.message); };
 
 // ---------- 상태 단어 (도움말 표와 같은 말을 쓴다) ----------
 const W = (text, cls) => ({ text, cls });
-const st = (w, title) => `<span class="st ${w.cls}"${title ? ` title="${esc(title)}"` : ''}>${esc(w.text)}</span>`;
+const lamp = (cls, title) => `<i class="lamp ${cls}"${title ? ` title="${esc(title)}"` : ''}></i>`;
+const st = (w, title) => `<span class="st ${w.cls}"${title ? ` title="${esc(title)}"` : ''}>${lamp(w.cls)}${esc(w.text)}</span>`;
 const SSH_WORD = {
   ok: W('접속됨', 'ok'), warn: W('접속됨', 'ok'), fail: W('접속 안 됨', 'fail'), nocred: W('계정 없음', 'warn'),
   auth_blocked: W('인증 차단', 'fail'), hostkey_changed: W('호스트 키 변경', 'warn'), external: W('외부 확인', 'idle'),
@@ -128,6 +129,7 @@ function showShell() {
   $('#lock').hidden = true;
   $('#shell').hidden = false;
   route();
+  updateTop();
 }
 
 // ---------- 라우팅·자동 새로 고침 ----------
@@ -163,7 +165,8 @@ async function loadCore() {
 }
 function renderTop() {
   const s = S.status ? S.status.summary : null;
-  $('#top-sum').innerHTML = s && (s.fail || s.warn) ? `${s.fail ? `<span class="f">장애 <b>${esc(s.fail)}</b></span>` : ''}${s.warn ? `<span class="w">경고 <b>${esc(s.warn)}</b></span>` : ''}` : '';
+  $('#top-sum').innerHTML = s ? [['fail', '장애'], ['warn', '경고'], ['ok', '정상']].map(([k, t0]) =>
+    `<span title="서버 ${esc(t0)} ${esc(s[k])}대">${lamp(s[k] || k === 'ok' ? k : 'idle')}<b>${esc(s[k])}</b>${esc(t0)}</span>`).join('') : '';
 }
 async function updateTop() {
   updatePendingCount();
@@ -196,7 +199,7 @@ async function renderSetup() {
 function renderStatus() {
   renderSetup().catch(() => {});
   const st0 = S.status;
-  $('#status-ts').textContent = st0.ts ? `마지막 점검 ${fmtTime(st0.ts)}, 5분마다 자동 점검` : '아직 점검 결과가 없습니다. "지금 점검"을 누르세요.';
+  $('#status-ts').textContent = st0.ts ? `${fmtTime(st0.ts)} 점검, 5분마다 자동` : '';
   const groups = {};
   for (const n of hostList()) (groups[assetHost(n).group || '미분류'] ||= []).push(n);
   const sel = $('#f-group'), cur = sel.value;
@@ -225,10 +228,10 @@ function renderStatus() {
     probs.push({ sev: 'fail', host: node && node.host, who: `${e.src} → ${e.dst}`, sub: '연결', word: edgeWord(e), what: e.reason });
   }
   probs.sort((a, b) => RANK[b.sev] - RANK[a.sev]);
-  $('#problems').innerHTML = `<div class="problems"><h3>지금 문제 <span class="muted">${probs.length ? `${probs.length}건` : ''}</span></h3>${
+  $('#problems').innerHTML = `<div class="problems"><h3>지금 문제 <span class="muted">${probs.length || ''}</span></h3>${
     probs.length ? probs.map((p, i) => `<div class="prob ${p.sev}" data-i="${i}" tabindex="0"><span class="bar"></span>
-      <div class="who">${esc(p.who)}<small>${esc(p.sub)}</small></div><div class="what">${esc(p.what || '-')}</div>${st(p.word)}</div>`).join('')
-    : `<div class="${st0.ts ? 'all-ok' : 'empty'}">${st0.ts ? '장애·경고가 없습니다.' : '점검 결과가 없습니다.'}</div>`}</div>`;
+      <div class="who">${esc(p.who)}<small>${esc(p.sub)}</small></div><div class="what">${esc(p.what || '-')}</div><span class="pword">${esc(p.word.text)}</span></div>`).join('')
+    : `<div class="${st0.ts ? 'all-ok' : 'empty'}">${st0.ts ? '장애·경고 없음' : '점검 결과가 없습니다. "지금 점검"을 누르세요.'}</div>`}</div>`;
   $$('#problems .prob').forEach((el) => {
     const p = probs[el.dataset.i];
     const open = () => p.host && openHost(p.host);
@@ -240,11 +243,11 @@ function renderStatus() {
   $('#racks').innerHTML = Object.keys(groups).sort().filter((g) => !fg || g === fg).map((g) => {
     const ns = groups[g];
     const bad = ns.filter((n) => ['fail', 'warn'].includes(signals(n).overall.cls)).length;
-    return `<div class="rack"><div class="g">${esc(g)}<small>서버 ${ns.length}대${bad ? `, 문제 ${bad}` : ''}</small></div><div class="tiles">${ns.map((n) => {
+    return `<div class="rack"><div class="g">${esc(g)}<small>${ns.length}대${bad ? ` / 문제 ${bad}` : ''}</small></div><div class="tiles">${ns.map((n) => {
       const s = signals(n);
       return `<button class="tile ${s.overall.cls}" data-host="${esc(n)}" title="SSH ${esc(s.ssh.text)} / 서비스 ${esc(s.svc.text)} / 연결 ${esc(s.conn.text)}">
-        <b>${esc(n)}</b><span class="ip">${esc(assetHost(n).ip)}</span><span class="word">${esc(s.overall.text)}</span>
-        <span class="signals"><i class="seg ${s.ssh.cls}"></i><i class="seg ${s.svc.cls}"></i><i class="seg ${s.conn.cls}"></i></span></button>`;
+        <b>${esc(n)}</b><span class="signals">${lamp(s.ssh.cls)}${lamp(s.svc.cls)}${lamp(s.conn.cls)}</span>
+        <span class="ip">${esc(assetHost(n).ip)}</span><span class="word">${esc(s.overall.text)}</span></button>`;
     }).join('')}</div></div>`;
   }).join('') || '<div class="empty"><b>자산이 없습니다.</b> 자산 화면에서 서버를 추가하세요.</div>';
   $$('#racks .tile').forEach((t) => t.addEventListener('click', () => openHost(t.dataset.host)));
@@ -433,7 +436,7 @@ function renderAssets() {
       ['OS·버전', (d) => esc((d.facts && d.facts.os) || d.os), 'wrap os'], ['업무', (d) => esc(d.group)],
       ['접속 계정', (d) => d.credential ? esc(d.credential) : '<span class="st warn">지정 안 됨</span>'],
       ['마지막 접속 시험', (d) => d.cred_test ? `${st(W(errText(d.cred_test.result), d.cred_test.result === 'ok' ? 'ok' : 'fail'))} <span class="muted">${esc(fmtShort(d.cred_test.ts))}</span>` : '<span class="muted">안 함</span>'],
-      ['서비스', (d) => (svcByHost[d.name] || []).map((s) => `${esc(s.type)}:${esc((s.ports || []).join('/'))}${s.version ? ` <span class="muted">${esc(s.version)}</span>` : ''}`).join('<br>'), 'wrap'],
+      ['서비스', (d) => (svcByHost[d.name] || []).map((s) => `${esc(s.type)}:${esc((s.ports || []).join('/'))}${s.version ? ` <span class="muted">${esc(s.version)}</span>` : ''}`).join('<br>'), 'wrap tech'],
       ['SSH', (d) => st(sshWord(d.status ? { status: d.status } : null))], ['메모', (d) => esc(d.memo), 'wrap']],
     services: [['이름', (d) => `<b>${esc(d.id)}</b>`], ['서버', (d) => esc(d.host)], ['종류', (d) => esc(d.type)], ['포트', (d) => esc(list(d.ports))],
       ['버전', (d) => esc(d.version)], ['용도', (d) => esc(d.purpose), 'wrap'], ['연결 대상', (d) => esc(list(d.connects_to)), 'wrap'], ['상태', (d) => sw(d)]],
@@ -612,11 +615,12 @@ let focusId = null;
 const TIER = { waf: 0, l4: 1, nginx: 2, apache: 2, iis: 2, host: 3, tomcat: 3, python: 3, postgres: 4, oracle: 4, tibero: 4 };
 const MAX_ROWS = 22;
 
+// 정상은 먹색·회색으로 두고, 색은 문제가 있을 때만 쓴다
 function edgeColor(state) {
-  return { ok: cssVar('--ok'), broken: cssVar('--fail'), idle: cssVar('--idle'), undeclared: cssVar('--warn'), unknown: cssVar('--idle') }[state] || cssVar('--idle');
+  return { ok: cssVar('--muted'), broken: cssVar('--fail'), idle: cssVar('--line'), undeclared: cssVar('--warn'), unknown: cssVar('--line') }[state] || cssVar('--line');
 }
 function nodeColors(status) {
-  const m = { ok: ['--ok-bg', '--ok'], warn: ['--warn-bg', '--warn'], fail: ['--fail-bg', '--fail'] }[status] || ['--raised', '--line'];
+  const m = { warn: ['--warn-bg', '--warn'], fail: ['--fail-bg', '--fail'] }[status] || ['--raised', '--line'];
   return { bg: cssVar(m[0]), line: cssVar(m[1]) };
 }
 function elementsOf(m) {
@@ -637,8 +641,8 @@ function layoutPositions(m) {
     const ids = cols[t];
     const sub = Math.ceil(ids.length / MAX_ROWS);
     const rows = Math.ceil(ids.length / sub);
-    ids.forEach((id, i) => { pos[id] = { x: x + Math.floor(i / rows) * 190, y: (i % rows - (rows - 1) / 2) * 62 }; });
-    x += sub * 190 + 90;
+    ids.forEach((id, i) => { pos[id] = { x: x + Math.floor(i / rows) * 210, y: (i % rows - (rows - 1) / 2) * 66 }; });
+    x += sub * 210 + 100;
   });
   return pos;
 }
@@ -649,7 +653,7 @@ VIEWS.links = async (auto = false) => {
   $('#links-ts').textContent = ts ? `마지막 연결 점검 ${fmtTime(ts)}` : '아직 연결 점검을 하지 않았습니다. 선은 자산에 선언된 연결이고, 상태는 점검 후에 나옵니다.';
   $('#links-legend').innerHTML = ['ok', 'broken', 'idle', 'undeclared', 'unknown'].map((s) =>
     `<span><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke="${esc(edgeColor(s))}" stroke-width="3" ${['idle', 'undeclared', 'unknown'].includes(s) ? 'stroke-dasharray="5 4"' : ''}/></svg>${esc(EDGE_WORD[s].text)}</span>`).join('')
-    + '<span>◇ L4·WAF</span>';
+    + '<span>모서리 깎인 칸: L4·WAF</span>';
   const groups = [...new Set(m.nodes.map((n) => n.group).filter(Boolean))].sort();
   const gsel = $('#m-group'), gcur = gsel.value;
   gsel.innerHTML = '<option value="">전체</option>' + groups.map((g) => `<option${g === gcur ? ' selected' : ''}>${esc(g)}</option>`).join('');
@@ -684,12 +688,12 @@ function drawMap(m) {
     container: $('#links-graph'), elements: elementsOf(m), wheelSensitivity: 0.25, minZoom: 0.08, maxZoom: 2.5,
     layout: { name: 'preset', positions: (n) => pos[n.id()], fit: true, padding: 30 },
     style: [
-      { selector: 'node', style: { label: 'data(label)', 'font-size': 11, color: cssVar('--ink'), 'text-valign': 'center', 'text-halign': 'center',
-        'text-wrap': 'wrap', 'background-color': 'data(bg)', 'border-color': 'data(line)', 'border-width': 1.5, shape: 'round-rectangle',
-        width: 150, height: 38, 'font-family': getComputedStyle(document.body).fontFamily } },
-      { selector: 'node[kind = "device"]', style: { shape: 'diamond', width: 160, height: 56 } },
+      { selector: 'node', style: { label: 'data(label)', 'font-size': 13, color: cssVar('--ink'), 'text-valign': 'center', 'text-halign': 'center',
+        'text-wrap': 'wrap', 'background-color': 'data(bg)', 'border-color': 'data(line)', 'border-width': 1.5, shape: 'rectangle',
+        width: 172, height: 44, 'font-family': cssVar('--tech') } },
+      { selector: 'node[kind = "device"]', style: { shape: 'cut-rectangle', width: 178, height: 46, 'border-width': 2, 'border-color': cssVar('--ink') } },
       { selector: 'node[kind = "host"]', style: { 'border-style': 'dashed' } },
-      { selector: 'node:selected', style: { 'border-width': 3, 'border-color': cssVar('--accent') } },
+      { selector: 'node:selected', style: { 'border-width': 3, 'border-color': cssVar('--ink') } },
       { selector: 'edge', style: { width: 2, 'line-color': 'data(color)', 'target-arrow-color': 'data(color)', 'target-arrow-shape': 'triangle',
         'curve-style': 'bezier', label: 'data(label)', 'font-size': 10, color: cssVar('--fail'), 'text-background-color': cssVar('--surface'),
         'text-background-opacity': 1, 'text-background-padding': 2 } },

@@ -17,7 +17,7 @@ RANK = {"ok": 0, "unknown": 1, "warn": 2, "fail": 3}
 HOST_RANK_STATUS = {"ok": "ok", "warn": "warn", "fail": "fail", "external": "ok",
                     "nocred": "unknown", "hostkey_changed": "unknown", "auth_blocked": "unknown"}
 ERROR_TEXT = {"timeout": "접속 타임아웃", "auth": "인증 실패", "network": "네트워크 오류",
-              "sudo": "sudo 실패", "nocred": "자격 증명 없음", "hostkey_changed": "호스트 키 변경",
+              "sudo": "sudo 실패", "nocred": "계정 없음", "hostkey_changed": "호스트 키 변경",
               "auth_blocked": "인증 실패 후 재시도 중단(계정 잠금 방지): 자격 증명을 다시 저장하거나 연결 시험하세요"}
 
 

@@ -210,7 +210,7 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
                     ev.append(f"→ {dst}: {reason}")
                     pending_fw.append((len(steps), dst, pr, reason))
                 else:
-                    ev.append(f"→ {dst}: 접속 성공")
+                    ev.append(f"→ {dst}: 연결 확인")
         if kind == "was":
             logs = res(("log", svc.host))
             if isinstance(logs, list):
@@ -227,7 +227,7 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
             elif db.login_ok:
                 ev.append("DB 로그인 성공" + (f", 세션 {sum(db.sessions.values())}개" if db.sessions else "")
                           + (f", 락 대기 {db.lock_waits}건" if db.lock_waits else ""))
-            elif "자격 증명" in (db.error or "") or (db.error or "").startswith("서버 점검 불가"):
+            elif "금고에 없습니다" in (db.error or "") or (db.error or "").startswith("서버 점검 불가"):
                 ev.append(f"DB 점검 불가: {db.error}")  # 점검을 못 한 것이지 장애는 아니다
                 if status == "ok":
                     status, summary = "warn", f"DB 점검 불가: {db.error}"

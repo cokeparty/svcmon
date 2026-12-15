@@ -120,7 +120,9 @@ def explain_many(inv: Inventory, executor, checks_dir: Path, targets: list[tuple
             continue
         c = got.get(h)
         if c is None and errs.get(h) not in (None, "sudo"):
-            out[(h, port)] = _r("fw_unknown", f"{h}: 서버에 접속하지 못해 LISTEN·방화벽을 조회하지 못함({errs[h]})")
+            why = {"timeout": "타임아웃", "auth": "인증 실패", "nocred": "계정 없음", "auth_blocked": "인증 차단",
+                   "hostkey_changed": "호스트 키 변경", "refused": "SSH 거부"}.get(errs[h], errs[h])
+            out[(h, port)] = _r("fw_unknown", f"{h}: 서버에 접속하지 못해 LISTEN·방화벽을 조회하지 못함({why})")
         elif c is None:
             out[(h, port)] = explain(h, port, None, None)
         else:

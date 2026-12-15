@@ -14,7 +14,7 @@ from pathlib import Path
 from . import paths
 
 EXIT = {"ok": 0, "warn": 1, "fail": 2}
-STATE_TEXT = {"ok": "정상", "warn": "경고", "fail": "장애", "unknown": "알 수 없음", "nocred": "자격 증명 없음",
+STATE_TEXT = {"ok": "정상", "warn": "경고", "fail": "장애", "unknown": "미확인", "nocred": "계정 없음",
               "hostkey_changed": "호스트 키 변경", "external": "외부 점검", "auth_blocked": "인증 차단"}
 
 

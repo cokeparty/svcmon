@@ -46,7 +46,7 @@ def db_job(inv: Inventory, creds, checks_dir: Path, service_id: str) -> tuple[st
         raise ValueError(f"{service_id}에 db 설정이 없습니다")
     cred = creds.get(svc.db.credential)
     if cred is None or not cred.password:
-        raise LookupError(f"DB 자격 증명 '{svc.db.credential}'이 없습니다")
+        raise LookupError(f"DB 계정 '{svc.db.credential}'이 금고에 없습니다")
     host = inv.hosts[svc.host]
     script = load_script(checks_dir, f"db_{svc.type}", host.os)
     # 비대화형 SSH에서는 프로필이 안 읽히므로 인벤토리 env를 직접 export
