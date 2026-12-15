@@ -9,6 +9,15 @@
  "resolve": {
   "minwon.demo.local": [
    "10.10.0.10"
+  ],
+  "www.demo.local": [
+   "10.10.0.20"
+  ],
+  "board.demo.local": [
+   "10.10.0.20"
+  ],
+  "acct.demo.local": [
+   "10.10.0.30"
   ]
  }
 }

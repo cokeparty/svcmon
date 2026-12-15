@@ -109,3 +109,9 @@ def test_fwinfo_linux_script_expands_services(tmp_path):
     assert o.listen_addrs == {1521: {"0.0.0.0"}}
     assert o.other["fw"] == [["firewalld", "running"]] and o.other["fwzone"] == [["public"]]
     assert sorted(x[1] for x in o.other["fwallow"]) == ["22/tcp", "80/tcp", "8080/tcp"]
+
+
+def test_explain_many_unreachable_host_says_so():
+    ex = FakeExecutor({}, by_script={("db01", "fwinfo"): err("timeout")})
+    r = explain_many(INV, ex, CHECKS, [("db01", 8629)])[("db01", 8629)]
+    assert r["verdict"] == "fw_unknown" and "접속하지 못해" in r["text"]

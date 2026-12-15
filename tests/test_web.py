@@ -138,9 +138,20 @@ def test_db_run_endpoint(demo_app):
 
 
 def test_diagnose_endpoints(demo_app):
-    assert handle(demo_app, "GET", "/api/domains", H, b"")[1]["domains"][0]["name"] == "minwon.demo.local"
+    names = [x["name"] for x in handle(demo_app, "GET", "/api/domains", H, b"")[1]["domains"]]
+    assert "minwon.demo.local" in names and "board.demo.local" in names
     st, d, _ = handle(demo_app, "POST", "/api/diagnose", H, j({"domain": "minwon.demo.local"}))
     assert st == 200 and d["cause"]["node"] == "was02-portal" and d["steps"][0]["kind"] == "dns"
+    assert "firewalld(public 존)에 8629/tcp 허용 없음" in d["cause"]["summary"]
+
+
+def test_demo_shared_nginx_scope_and_fw_cases(demo_app):
+    d = handle(demo_app, "POST", "/api/diagnose", H, j({"domain": "board.demo.local"}))[1]
+    nodes = {s["node"] for s in d["steps"]}
+    assert "was22-board" in nodes and "was21-main" not in nodes and "db21-pg" not in nodes
+    edges = handle(demo_app, "POST", "/api/links/run", H, b"{}")[1]["edges"]
+    verdicts = {e["fw"]["verdict"] for e in edges if e.get("fw")}
+    assert {"fw_blocked", "fw_open"} <= verdicts
     assert handle(demo_app, "POST", "/api/diagnose", H, j({"domain": "nope.local"}))[0] == 404
 
 
@@ -287,3 +298,10 @@ def test_credentials_test_records_result(unlocked_app):
 def test_state_setup_counts(app):
     s = handle(app, "GET", "/api/state", H, b"")[1]["setup"]
     assert s == {"vault": False, "assets": 4, "credentials": None, "tested": False}
+
+
+def test_last_diagnose_result(unlocked_app):
+    assert handle(unlocked_app, "GET", "/api/diagnose?domain=minwon.example.go.kr", H, b"")[1] == {"result": None, "ts": None}
+    unlocked_app.store.put_result("diagnose", "minwon.example.go.kr", "ok", {"steps": [], "cause": None})
+    r = handle(unlocked_app, "GET", "/api/diagnose?domain=minwon.example.go.kr", H, b"")[1]
+    assert r["result"] == {"steps": [], "cause": None} and r["ts"]

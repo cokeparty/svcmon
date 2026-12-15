@@ -1,2 +1,5 @@
 domains:
-  - {name: minwon.demo.local, expect_ip: [10.10.0.10], url_path: /, entry: l4-minwon}
+  - {name: minwon.demo.local, expect_ip: [10.10.0.10], url_path: /, entry: l4-minwon, was: [was01-portal, was02-portal]}
+  - {name: www.demo.local, expect_ip: [10.10.0.20], url_path: /, entry: waf-ext, was: [was21-main]}
+  - {name: board.demo.local, expect_ip: [10.10.0.20], url_path: /board, entry: waf-ext, was: [was22-board]}
+  - {name: acct.demo.local, expect_ip: [10.10.0.30], url_path: /, entry: l4-acct}

@@ -110,15 +110,18 @@ def explain_many(inv: Inventory, executor, checks_dir: Path, targets: list[tuple
             continue
         s = load_script(checks_dir, "fwinfo", inv.hosts[h].os)
         jobs.append((h, render(s, {}), s.needs_sudo))
-    got = {}
+    got, errs = {}, {}
     for r in executor.run_many(jobs, timeout=timeout) if jobs else []:
         got[r.host] = parse_records(r.out) if r.ok else None
+        errs[r.host] = r.error
     for h, port in targets:
         if inv.hosts[h].os == "windows":
             out[(h, port)] = _r("fw_unknown", f"{h}: 대상 서버 방화벽 조회 불가(Windows)")
             continue
         c = got.get(h)
-        if c is None:
+        if c is None and errs.get(h) not in (None, "sudo"):
+            out[(h, port)] = _r("fw_unknown", f"{h}: 서버에 접속하지 못해 LISTEN·방화벽을 조회하지 못함({errs[h]})")
+        elif c is None:
             out[(h, port)] = explain(h, port, None, None)
         else:
             out[(h, port)] = explain(h, port, c.listen_addrs.get(port, set()) if c.listens else None, c.other)

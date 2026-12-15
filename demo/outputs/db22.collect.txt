@@ -1,0 +1,3 @@
+proc	1000	1	oracle	20-03:10:00	S	ora_pmon_ORCL
+listen	*	1521
+addr	10.10.6.22

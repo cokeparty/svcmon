@@ -1,0 +1,3 @@
+fact	os	-	Red Hat Enterprise Linux release 8.8 (Ootpa)
+fact	tomcat	/app/was21-main	9.0.80
+fact	java	/app/was21-main	11.0.20

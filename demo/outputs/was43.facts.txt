@@ -1,0 +1,3 @@
+fact	os	-	Oracle Solaris 10 8/11 s10s_u10wos_17b SPARC
+fact	tomcat	/app/was43-lms	9.0.80
+fact	java	/app/was43-lms	11.0.20

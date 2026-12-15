@@ -1,0 +1,2 @@
+fact	os	-	Red Hat Enterprise Linux release 8.8 (Ootpa)
+fact	apache	-	2.4.37

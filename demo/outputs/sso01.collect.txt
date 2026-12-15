@@ -1,0 +1,4 @@
+proc	1000	1	tomcat	20-03:10:00	S	/usr/lib/jvm/jre/bin/java -Dcatalina.base=/app/sso01-auth -Dcatalina.home=/app/apache-tomcat org.apache.catalina.startup.Bootstrap start
+health	http://127.0.0.1:8443/health	200
+listen	*	8443
+addr	10.10.20.41

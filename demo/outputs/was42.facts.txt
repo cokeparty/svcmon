@@ -1,0 +1,3 @@
+fact	os	-	Red Hat Enterprise Linux release 8.8 (Ootpa)
+fact	tomcat	/app/was42-edu	9.0.80
+fact	java	/app/was42-edu	11.0.20

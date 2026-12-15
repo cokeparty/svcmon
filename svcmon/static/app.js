@@ -1,11 +1,17 @@
 'use strict';
 // svcmon 대시보드. 모든 사용자 데이터는 esc()로 이스케이프해서 넣는다.
 
-const $ = (s) => document.querySelector(s);
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const STATE_TEXT = { ok: '정상', warn: '경고', fail: '장애', unknown: '알 수 없음', nocred: '자격 증명 없음', hostkey_changed: '호스트 키 변경', external: '외부 점검', auth_blocked: '인증 차단' };
-const badge = (s) => `<span class="badge ${esc(s)}">${esc(STATE_TEXT[s] || s)}</span>`;
 const fmtTime = (ts) => ts ? new Date(ts * 1000).toLocaleString('ko-KR', { hour12: false }) : '';
+const fmtShort = (ts) => { if (!ts) return ''; const d = new Date(ts * 1000), z = (n) => String(n).padStart(2, '0');
+  return `${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+const ERR_TEXT = { ok: '성공', timeout: '타임아웃', auth: '인증 실패', refused: '접속 거부', nocred: '계정 없음', sudo: 'sudo 실패',
+  auth_blocked: '인증 차단', hostkey_changed: '호스트 키 변경', error: '오류' };
+const errText = (e) => ERR_TEXT[e] || e;
+const RANK = { fail: 3, warn: 2, idle: 1, ok: 0 };
+const worst = (arr) => arr.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
 
 class Locked extends Error {}
 
@@ -17,34 +23,91 @@ async function api(method, path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 423) { showLock(); throw new Locked(data.error); }
-  if (!res.ok) throw new Error(data.error || `요청 실패 (${res.status})`);
+  if (!res.ok) { const e = new Error(data.error || `요청 실패 (${res.status})`); e.data = data; throw e; }
   return data;
+}
+const fail = (err) => { if (!(err instanceof Locked)) alert(err.message); };
+
+// ---------- 상태 단어 (도움말 표와 같은 말을 쓴다) ----------
+const W = (text, cls) => ({ text, cls });
+const st = (w, title) => `<span class="st ${w.cls}"${title ? ` title="${esc(title)}"` : ''}>${esc(w.text)}</span>`;
+const SSH_WORD = {
+  ok: W('접속됨', 'ok'), warn: W('접속됨', 'ok'), fail: W('접속 안 됨', 'fail'), nocred: W('계정 없음', 'warn'),
+  auth_blocked: W('인증 차단', 'fail'), hostkey_changed: W('호스트 키 변경', 'warn'), external: W('외부 확인', 'idle'),
+};
+function sshWord(h) { return h ? (SSH_WORD[h.status] || W(h.status, 'idle')) : W('미점검', 'idle'); }
+function svcWord(v) {
+  if (!v) return W('미점검', 'idle');
+  if (v.status === 'ok') return (v.verified || []).includes('health') ? W('완전 정상', 'ok') : W('정상(기본 확인)', 'ok');
+  return { warn: W('경고', 'warn'), fail: W('장애', 'fail') }[v.status] || W('미확인', 'idle');
+}
+const EDGE_WORD = { ok: W('연결 확인', 'ok'), broken: W('끊김', 'fail'), idle: W('사용 안 함', 'idle'), undeclared: W('미등록', 'warn'), unknown: W('미확인', 'idle') };
+const edgeWord = (e) => EDGE_WORD[e.state] || W(e.state, 'idle');
+const VERIFIED = [['process', '프로세스'], ['port', '포트'], ['health', '헬스 URL']];
+const KIND_TEXT = { dns: 'DNS', waf: 'WAF', l4: 'L4', web: 'WEB', was: 'WAS', db: 'DB', other: '기타' };
+
+// ---------- 데이터 ----------
+const S = { status: null, map: null, assets: null };
+const svcIdsOn = (host) => (S.map ? S.map.nodes.filter((n) => n.kind === 'service' && n.host === host).map((n) => n.id) : []);
+function edgesOf(host) {
+  const ids = new Set(svcIdsOn(host));
+  return (S.map ? S.map.edges : []).filter((e) => ids.has(e.src) || ids.has(e.dst) || e.src === `host:${host}`);
+}
+// 서버 한 대의 신호 세 칸과 종합 단어
+function signals(host) {
+  const h = S.status && S.status.hosts[host];
+  const ssh = sshWord(h);
+  const svcs = svcIdsOn(host).map((id) => S.status && S.status.services[id]);
+  let svc;
+  if (!svcs.length) svc = W('서비스 없음', 'idle');
+  else if (svcs.some((v) => v && v.status === 'fail')) svc = W('장애', 'fail');
+  else if (svcs.some((v) => v && v.status === 'warn')) svc = W('경고', 'warn');
+  else if (svcs.some((v) => !v || v.status !== 'ok')) svc = W('미확인', 'idle');
+  else svc = svcs.every((v) => (v.verified || []).includes('health')) ? W('완전 정상', 'ok') : W('정상(기본 확인)', 'ok');
+  const es = edgesOf(host);
+  let conn;
+  if (!es.length) conn = W('연결 없음', 'idle');
+  else if (es.some((e) => e.state === 'broken')) conn = W('끊김', 'fail');
+  else if (es.some((e) => e.state === 'undeclared')) conn = W('미등록', 'warn');
+  else if (es.some((e) => e.state === 'unknown')) conn = W('미확인', 'idle');
+  else conn = W('연결 확인', 'ok');
+  const zombie = h && h.status === 'warn';
+  const all = [ssh.cls, svc.cls, conn.cls, zombie ? 'warn' : 'ok'];
+  let overall;
+  if (!h) overall = W('미점검', 'idle');
+  else if (all.includes('fail')) overall = W('장애', 'fail');
+  else if (all.includes('warn')) overall = W('경고', 'warn');
+  // 서비스·연결이 아예 없는 서버는 확인할 게 없으니 "미확인"으로 치지 않는다
+  else if (ssh.cls === 'ok' && ['완전 정상', '서비스 없음'].includes(svc.text) && ['연결 확인', '연결 없음'].includes(conn.text)) overall = W('완전 정상', 'ok');
+  else overall = W('정상(일부 미확인)', 'ok');
+  return { ssh, svc, conn, overall };
 }
 
 // ---------- 잠금 ----------
 let firstRun = false;
 async function boot() {
-  const st = await api('GET', '/api/state');
-  $('#demo-badge').hidden = !st.demo;
-  const errs = st.inventory_errors || [];
-  $('#inv-errors').hidden = errs.length === 0;
-  $('#inv-errors').textContent = errs.length ? `인벤토리 오류 ${errs.length}건: ${errs[0]}` : '';
-  firstRun = st.first_run;
-  if (st.locked) showLock(); else showShell();
+  const st0 = await api('GET', '/api/state');
+  $('#demo-badge').hidden = !st0.demo;
+  showInvErrors(st0.inventory_errors || []);
+  firstRun = st0.first_run;
+  if (st0.locked) showLock(); else showShell();
 }
-
+function showInvErrors(errs) {
+  $('#inv-errors').hidden = errs.length === 0;
+  $('#inv-errors').textContent = errs.length ? `자산 오류 ${errs.length}건(고칠 때까지 점검이 멈춥니다): ${errs.slice(0, 3).join(' / ')}` : '';
+}
 function showLock() {
   $('#shell').hidden = true;
+  $('#drawer').hidden = true;
   $('#lock').hidden = false;
   $('#lock-pw2-row').hidden = !firstRun;
   $('#lock-remember-row').hidden = firstRun;
   $('#lock-msg').textContent = firstRun
-    ? '처음 실행입니다. 마스터 비밀번호를 정하세요. 잊으면 저장한 비밀번호를 복구할 수 없습니다.'
+    ? '처음 실행입니다. 마스터 비밀번호를 정하세요. 이 비밀번호로 계정 금고를 엽니다. 잊으면 저장한 계정을 복구할 수 없습니다.'
     : '마스터 비밀번호로 잠금을 푸세요.';
   $('#lock-btn').textContent = firstRun ? '마스터 비밀번호 정하기' : '잠금 해제';
   $('#lock-pw').focus();
 }
-
 $('#lock-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const pw = $('#lock-pw').value;
@@ -61,238 +124,476 @@ $('#lock-form').addEventListener('submit', async (e) => {
     showShell();
   } catch (err) { $('#lock-err').textContent = err.message; }
 });
-
 function showShell() {
   $('#lock').hidden = true;
   $('#shell').hidden = false;
   route();
 }
 
-// ---------- 라우팅 ----------
+// ---------- 라우팅·자동 새로 고침 ----------
 const VIEWS = {};
 let current = 'status';
 function route() {
   current = (location.hash.replace('#/', '') || 'status');
   if (!VIEWS[current]) current = 'status';
-  document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${current}`; });
-  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === current));
+  $$('.view').forEach((v) => { v.hidden = v.id !== `view-${current}`; });
+  $$('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.view === current));
+  closeDrawer();
   refresh();
 }
-async function refresh() {
-  try { await VIEWS[current](); } catch (err) { if (!(err instanceof Locked)) console.error(err); }
+async function refresh(auto = false) {
+  try { await VIEWS[current](auto); } catch (err) { if (!(err instanceof Locked)) console.error(err); }
 }
 window.addEventListener('hashchange', route);
 // 승인 화면에 비밀번호를 입력 중이면 30초 새로고침이 지우지 않게 건너뛴다
-const hasTypedPassword = () => [...document.querySelectorAll('form.req input[type=password]')].some((i) => i.value);
-setInterval(() => { if (!$('#shell').hidden && $('#drawer').hidden && !hasTypedPassword()) refresh(); }, 30000);
+const hasTypedPassword = () => $$('form.req input[type=password]').some((i) => i.value);
+const typingInMain = () => { const a = document.activeElement; return a && a.closest('main, .drawer') && /INPUT|TEXTAREA|SELECT/.test(a.tagName); };
+const AUTO = new Set(['status', 'links']); // 표·폼 화면은 사람이 고치는 중일 수 있어 자동으로 다시 그리지 않는다
+setInterval(() => {
+  if ($('#shell').hidden || !$('#help-modal').hidden || hasTypedPassword() || typingInMain()) return;
+  updateTop();
+  if (AUTO.has(current)) refresh(true);
+}, 30000);
+
+async function loadCore() {
+  const [status, map, assets] = await Promise.all([api('GET', '/api/status'), api('GET', '/api/map'), api('GET', '/api/assets')]);
+  Object.assign(S, { status, map, assets });
+  showInvErrors(assets.errors || []);
+  renderTop();
+}
+function renderTop() {
+  const s = S.status ? S.status.summary : null;
+  $('#top-sum').innerHTML = s && (s.fail || s.warn) ? `${s.fail ? `<span class="f">장애 <b>${esc(s.fail)}</b></span>` : ''}${s.warn ? `<span class="w">경고 <b>${esc(s.warn)}</b></span>` : ''}` : '';
+}
+async function updateTop() {
+  updatePendingCount();
+  try { S.status = await api('GET', '/api/status'); renderTop(); } catch (err) { /* 잠금 등은 무시 */ }
+}
 
 // ---------- 현황 ----------
-let lastStatus = null;
 VIEWS.status = async () => {
-  lastStatus = await api('GET', '/api/status');
+  await loadCore();
   renderStatus();
+  const name = $('#drawer').dataset.host;
+  if (!$('#drawer').hidden && name) openHost(name, null, true); // 열린 서버 패널은 새 데이터로 유지
 };
+function hostList() { return (S.assets ? S.assets.hosts : []).map((h) => h.name).sort(); }
+const assetHost = (n) => (S.assets ? S.assets.hosts.find((h) => h.name === n) : null) || {};
+
+async function renderSetup() {
+  const stt = await api('GET', '/api/state');
+  const s = stt.setup;
+  const steps = [
+    [s.vault, '마스터 비밀번호 정하기'],
+    [s.assets > 0, `자산 넣기 — 자산 화면에서 추가하거나, AI에게 <code>svcmon assets import 파일.json</code>으로 넣게 합니다(형식은 CLAUDE.md)`],
+    [(s.credentials || 0) > 0, '계정 넣기 — 계정 화면에서 SSH·sudo 계정을 저장하고 자산의 "접속 계정"에 이름을 지정합니다'],
+    [s.tested, '접속 시험 — 계정 화면에서 "연결 시험"을 누릅니다'],
+  ];
+  $('#setup-box').innerHTML = steps.every(([d]) => d) ? '' : `<div class="setup"><h3>시작 순서</h3><ol>${steps.map(([d, t]) =>
+    `<li class="${d ? 'done' : ''}">${t}</li>`).join('')}</ol></div>`;
+}
 
 function renderStatus() {
-  const st = lastStatus;
-  const hosts = Object.entries(st.hosts);
-  const s = st.summary;
-  $('#status-ts').textContent = st.ts ? `마지막 점검 ${fmtTime(st.ts)}` : '아직 점검 결과가 없습니다';
+  renderSetup().catch(() => {});
+  const st0 = S.status;
+  $('#status-ts').textContent = st0.ts ? `마지막 점검 ${fmtTime(st0.ts)}, 5분마다 자동 점검` : '아직 점검 결과가 없습니다. "지금 점검"을 누르세요.';
   const groups = {};
-  for (const [name, h] of hosts) (groups[h.group || '미분류'] ||= []).push([name, h]);
-  const sel = $('#f-group');
-  const cur = sel.value;
+  for (const n of hostList()) (groups[assetHost(n).group || '미분류'] ||= []).push(n);
+  const sel = $('#f-group'), cur = sel.value;
   sel.innerHTML = '<option value="">전체</option>' + Object.keys(groups).sort().map((g) => `<option${g === cur ? ' selected' : ''}>${esc(g)}</option>`).join('');
+  const fg = sel.value;
 
-  const sum = hosts.length
-    ? `서버 <b>${hosts.length}</b>대 중 장애 <b>${s.fail}</b>, 경고 <b>${s.warn}</b>, 알 수 없음 <b>${s.unknown}</b>, 정상 <b>${s.ok}</b>`
-    : '점검 결과가 없습니다. 지금 점검을 눌러 첫 점검을 실행하세요.';
-  const rack = Object.keys(groups).sort().map((g) => `
-    <div class="g">${esc(g)}</div>
-    <div class="cells">${groups[g].sort().map(([n, h]) =>
-      `<button class="cell ${esc(h.overall)}" data-host="${esc(n)}" title="${esc(n)}: ${esc(STATE_TEXT[h.overall])}">${esc(n)}<small>${esc(STATE_TEXT[h.overall])}</small></button>`).join('')}</div>`).join('');
-  $('#status-panel').innerHTML = `<p class="sum">${sum}</p><div class="rack">${rack}</div>`;
-  document.querySelectorAll('.cell').forEach((c) => c.addEventListener('click', () => openHost(c.dataset.host)));
-
-  const fg = $('#f-group').value, fs = $('#f-state').value;
-  const rows = [];
-  for (const [name, h] of hosts.sort()) {
-    if (fg && (h.group || '미분류') !== fg) continue;
-    const svcs = Object.entries(st.services).filter(([, v]) => v.host === name);
-    const hostBad = !['ok', 'external'].includes(h.status);
-    if (hostBad) {
-      rows.push(`<tr class="click" data-host="${esc(name)}"><td>${esc(name)}</td><td class="muted">서버</td><td>${esc(h.memo)}</td>
-        <td>${badge(h.status)}${h.status === 'hostkey_changed' ? ` <button class="ghost hk" data-host="${esc(name)}">호스트 키 승인</button>` : ''}</td>
-        <td class="reason">${esc((h.reasons || []).join(', '))}</td></tr>`);
-    }
-    for (const [sid, v] of svcs.sort()) {
-      if (fs === 'bad' && v.status === 'ok') continue;
-      rows.push(`<tr class="click" data-svc="${esc(sid)}"><td>${esc(name)}</td><td>${esc(sid)}</td><td>${esc(v.purpose)}</td>
-        <td>${badge(v.status)}</td><td class="reason">${esc((v.reasons || []).join(', '))}</td></tr>`);
+  // 지금 문제
+  const probs = [];
+  for (const n of hostList()) {
+    if (fg && (assetHost(n).group || '미분류') !== fg) continue;
+    const h = st0.hosts[n];
+    if (h && !['ok', 'external'].includes(h.status)) {
+      probs.push({ sev: ['fail', 'auth_blocked'].includes(h.status) ? 'fail' : 'warn', host: n, who: n, sub: h.ip,
+        word: sshWord(h).cls === 'ok' ? W('좀비 프로세스', 'warn') : sshWord(h), what: (h.reasons || []).join(', ') });
     }
   }
-  $('#status-table tbody').innerHTML = rows.join('') || '<tr><td colspan="5" class="muted">표시할 항목이 없습니다.</td></tr>';
-  document.querySelectorAll('#status-table tr.click').forEach((tr) => tr.addEventListener('click', (e) => {
-    if (e.target.classList.contains('hk')) return;
-    tr.dataset.svc ? openService(tr.dataset.svc) : openHost(tr.dataset.host);
-  }));
-  document.querySelectorAll('.hk').forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm(`${b.dataset.host}의 바뀐 호스트 키를 신뢰할까요? 서버를 교체했거나 재설치한 경우에만 승인하세요.`)) return;
-    await api('POST', '/api/hostkey/accept', { host: b.dataset.host });
-    b.textContent = '승인됨';
-    b.disabled = true;
-  }));
-}
-$('#f-group').addEventListener('change', () => lastStatus && renderStatus());
-$('#f-state').addEventListener('change', () => lastStatus && renderStatus());
+  for (const [sid, v] of Object.entries(st0.services)) {
+    if (!['warn', 'fail'].includes(v.status)) continue;
+    if (fg && (assetHost(v.host).group || '미분류') !== fg) continue;
+    probs.push({ sev: v.status, host: v.host, who: sid, sub: v.host, word: svcWord(v), what: (v.reasons || []).join(', ') });
+  }
+  for (const e of (S.map ? S.map.edges : [])) {
+    if (e.state !== 'broken') continue;
+    const node = S.map.nodes.find((x) => x.id === e.src);
+    if (fg && node && node.group !== fg) continue;
+    probs.push({ sev: 'fail', host: node && node.host, who: `${e.src} → ${e.dst}`, sub: '연결', word: edgeWord(e), what: e.reason });
+  }
+  probs.sort((a, b) => RANK[b.sev] - RANK[a.sev]);
+  $('#problems').innerHTML = `<div class="problems"><h3>지금 문제 <span class="muted">${probs.length ? `${probs.length}건` : ''}</span></h3>${
+    probs.length ? probs.map((p, i) => `<div class="prob ${p.sev}" data-i="${i}" tabindex="0"><span class="bar"></span>
+      <div class="who">${esc(p.who)}<small>${esc(p.sub)}</small></div><div class="what">${esc(p.what || '-')}</div>${st(p.word)}</div>`).join('')
+    : `<div class="${st0.ts ? 'all-ok' : 'empty'}">${st0.ts ? '장애·경고가 없습니다.' : '점검 결과가 없습니다.'}</div>`}</div>`;
+  $$('#problems .prob').forEach((el) => {
+    const p = probs[el.dataset.i];
+    const open = () => p.host && openHost(p.host);
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+  });
 
+  // 서버 랙
+  $('#racks').innerHTML = Object.keys(groups).sort().filter((g) => !fg || g === fg).map((g) => {
+    const ns = groups[g];
+    const bad = ns.filter((n) => ['fail', 'warn'].includes(signals(n).overall.cls)).length;
+    return `<div class="rack"><div class="g">${esc(g)}<small>서버 ${ns.length}대${bad ? `, 문제 ${bad}` : ''}</small></div><div class="tiles">${ns.map((n) => {
+      const s = signals(n);
+      return `<button class="tile ${s.overall.cls}" data-host="${esc(n)}" title="SSH ${esc(s.ssh.text)} / 서비스 ${esc(s.svc.text)} / 연결 ${esc(s.conn.text)}">
+        <b>${esc(n)}</b><span class="ip">${esc(assetHost(n).ip)}</span><span class="word">${esc(s.overall.text)}</span>
+        <span class="signals"><i class="seg ${s.ssh.cls}"></i><i class="seg ${s.svc.cls}"></i><i class="seg ${s.conn.cls}"></i></span></button>`;
+    }).join('')}</div></div>`;
+  }).join('') || '<div class="empty"><b>자산이 없습니다.</b> 자산 화면에서 서버를 추가하세요.</div>';
+  $$('#racks .tile').forEach((t) => t.addEventListener('click', () => openHost(t.dataset.host)));
+}
+$('#f-group').addEventListener('change', () => S.status && renderStatus());
 $('#status-run').addEventListener('click', async (e) => {
   const b = e.target;
   b.disabled = true; b.textContent = '점검 중…';
   try { await api('POST', '/api/status/run', {}); await VIEWS.status(); }
-  catch (err) { if (!(err instanceof Locked)) alert(err.message); }
+  catch (err) { fail(err); }
   finally { b.disabled = false; b.textContent = '지금 점검'; }
 });
 
-// ---------- 목록 차이(자산 목록·자동 탐색·인벤토리) ----------
-function diffHtml(d) {
-  const li = (arr, f) => arr.length ? `<ul>${arr.map((x) => `<li>${f(x)}</li>`).join('')}</ul>` : '<p class="muted">없음</p>';
-  return `<div class="sect"><h3>자산 목록에만 있는 서버</h3>${li(d.only_in_list, esc)}</div>
-    <div class="sect"><h3>서버에만 있는 서비스</h3>${li(d.only_on_server, (s) => `${esc(s.host)} ${esc(s.type)} ${esc(s.home || '')} 포트 ${esc((s.ports || []).join(', '))}`)}</div>
-    <div class="sect"><h3>정보가 다른 서버</h3>${li(d.mismatched, (x) => `${esc(x.host)} ${esc(x.field)}: 목록 ${esc(x.list)} / 인벤토리 ${esc(x.inventory)}`)}</div>`;
-}
-$('#diff-open').addEventListener('click', async () => {
-  try {
-    const d = await api('GET', '/api/inventory-diff');
-    openDrawer(`<h3>목록 차이</h3><p class="muted">엑셀 가져오기(svcmon import-excel)와 서버 탐색 결과를 인벤토리와 비교합니다. 반영은 YAML을 고쳐서 합니다.</p>
-      <button id="disc-run">서버 탐색 실행</button><p class="note" id="disc-msg"></p><div id="diff-body">${diffHtml(d)}</div>`);
-    $('#disc-run').addEventListener('click', async (e) => {
-      e.target.disabled = true; $('#disc-msg').textContent = '서버마다 떠 있는 미들웨어를 찾고 있습니다…';
-      try {
-        const r = await api('POST', '/api/discover', {});
-        $('#disc-msg').textContent = `서비스 ${r.drafts.length}개를 찾아 inventory/discovered.yaml에 초안으로 썼습니다.`;
-        $('#diff-body').innerHTML = diffHtml(r.diff);
-      } catch (err) { $('#disc-msg').textContent = err.message; }
-      finally { e.target.disabled = false; }
-    });
-  } catch (err) { if (!(err instanceof Locked)) alert(err.message); }
-});
-
-// ---------- 상세 서랍 ----------
-function openDrawer(html) {
+// ---------- 서랍 ----------
+function openDrawer(html, key = {}) {
+  const d = $('#drawer');
+  const keep = !d.hidden && d.dataset.host === (key.host || '') ? d.scrollTop : 0;
   $('#drawer-body').innerHTML = html;
-  $('#drawer').hidden = false;
-  $('#drawer-close').focus();
+  d.dataset.host = key.host || '';
+  d.hidden = false;
+  d.scrollTop = keep;
 }
-$('#drawer-close').addEventListener('click', () => { $('#drawer').hidden = true; });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#drawer').hidden = true; });
+function closeDrawer() { $('#drawer').hidden = true; $('#drawer').dataset.host = ''; }
+$('#drawer-close').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDrawer(); $('#help-modal').hidden = true; } });
 
 async function eventsHtml(target) {
   const ev = (await api('GET', `/api/events?target=${encodeURIComponent(target)}&limit=20`)).events;
   if (!ev.length) return '<p class="muted">상태 변화 기록이 없습니다.</p>';
-  return '<ul>' + ev.reverse().map((x) => `<li>${esc(fmtTime(x.ts))} ${esc(STATE_TEXT[x.old] || '처음')} → ${esc(STATE_TEXT[x.new] || x.new)}</li>`).join('') + '</ul>';
+  const word = { ok: '정상', warn: '경고', fail: '장애', unknown: '미확인', nocred: '계정 없음', hostkey_changed: '호스트 키 변경', external: '외부 확인', auth_blocked: '인증 차단' };
+  return '<ul>' + ev.reverse().map((x) => `<li>${esc(fmtTime(x.ts))} ${esc(word[x.old] || '처음')} → ${esc(word[x.new] || x.new)}</li>`).join('') + '</ul>';
 }
 
-function memoForm(kind, id, field, value) {
-  return `<form class="memo" data-kind="${esc(kind)}" data-id="${esc(id)}" data-field="${esc(field)}">
-    <input value="${esc(value)}" maxlength="500" aria-label="${field === 'memo' ? '메모' : '용도'}"><button>저장</button></form>`;
+function connHtml(e, host) {
+  const ids = new Set(svcIdsOn(host));
+  const out = ids.has(e.src) || e.src === `host:${host}`;
+  const fw = e.fw && e.fw.check_cmd ? `<code class="fwcmd">${esc(e.fw.check_cmd)}</code>` : '';
+  return `<div class="conn">${st(edgeWord(e))}<span>${out ? `${esc(e.src)} → <b>${esc(e.dst)}</b>` : `<b>${esc(e.src)}</b> → ${esc(e.dst)}`}</span>
+    ${e.reason ? `<span class="r">${esc(e.reason)}</span>` : ''}${fw}</div>`;
 }
-function bindMemo() {
-  document.querySelectorAll('form.memo').forEach((f) => f.addEventListener('submit', async (e) => {
+
+async function openHost(name, focusSid = null, quiet = false) {
+  if (!S.status || !S.map || !S.assets) await loadCore();
+  const h = S.status.hosts[name];
+  const a = assetHost(name);
+  const s = signals(name);
+  const facts = a.facts || {};
+  const ct = a.cred_test;
+  const svcs = svcIdsOn(name);
+  const svcHtml = svcs.map((sid) => {
+    const v = S.status.services[sid];
+    const doc = (S.assets.services.find((x) => x.id === sid) || {});
+    const ver = doc.version ? ` / ${doc.version}` : '';
+    return `<div class="svc" id="svc-${esc(sid)}"${sid === focusSid ? ' style="border-color:var(--accent)"' : ''}>
+      <header><b>${esc(sid)}</b>${st(svcWord(v))}</header>
+      <div class="meta">${esc(doc.type)} / 포트 ${esc((doc.ports || []).join(', ') || '-')}${esc(ver)}${v && v.pids && v.pids.length ? ` / PID ${esc(v.pids.join(', '))}` : ''}</div>
+      ${doc.purpose ? `<div>${esc(doc.purpose)}</div>` : ''}
+      <div>${VERIFIED.map(([k, t]) => `<span class="chip${v && (v.verified || []).includes(k) ? ' on' : ''}" title="${v && (v.verified || []).includes(k) ? '확인함' : '확인하지 않음'}">${t}</span>`).join('')}</div>
+      ${v && (v.reasons || []).length ? `<ul>${v.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+      <div class="btns">
+        ${v && v.action ? `<button class="danger act" data-sid="${esc(sid)}" data-action="${esc(v.action)}">중복 톰캣 정리</button>` : ''}
+        ${['postgres', 'oracle', 'tibero'].includes(doc.type) ? `<button class="ghost dbrun" data-sid="${esc(sid)}">DB 점검</button>` : ''}
+        <button class="ghost edit" data-kind="services" data-key="${esc(sid)}">자산 고치기</button>
+      </div><div class="note" id="out-${esc(sid)}" role="status"></div></div>`;
+  }).join('') || '<p class="muted">등록된 서비스가 없습니다.</p>';
+  const es = edgesOf(name);
+  openDrawer(`<h3 class="title">${esc(name)}</h3>${st(s.overall)}
+    <div class="signal-row"><div><small>SSH 접속</small>${st(s.ssh)}</div><div><small>서비스</small>${st(s.svc)}</div><div><small>연결</small>${st(s.conn)}</div></div>
+    ${h && h.status === 'hostkey_changed' ? '<p><button class="ghost" id="hk">바뀐 호스트 키 승인</button> <span class="muted">서버를 교체·재설치한 경우에만</span></p>' : ''}
+    <div class="sect"><h4>서버</h4><dl class="kv">
+      <dt>IP</dt><dd class="mono">${esc(a.ip)}${h && h.addrs && h.addrs.length > 1 ? ` (전체 ${esc(h.addrs.join(', '))})` : ''}</dd>
+      <dt>OS</dt><dd>${esc(facts.os || a.os)}</dd><dt>업무</dt><dd>${esc(a.group || '-')}</dd>
+      <dt>접속 계정</dt><dd>${esc(a.credential || '지정 안 됨')}${a.sudo_credential ? ` (sudo ${esc(a.sudo_credential)})` : ''}
+        ${ct ? `<br><span class="muted">마지막 접속 시험 ${esc(fmtTime(ct.ts))}: ${esc(errText(ct.result))}</span>` : ''}</dd>
+      <dt>점검</dt><dd>${h ? `${esc(fmtTime(h.ts))}${h.secs != null ? `, 응답 ${esc(h.secs)}초` : ''}` : '아직 안 함'}</dd>
+      ${h && (h.reasons || []).length ? `<dt>사유</dt><dd>${h.reasons.map(esc).join('<br>')}</dd>` : ''}
+    </dl><p style="margin:8px 0 0"><button class="ghost edit" data-kind="hosts" data-key="${esc(name)}">자산 고치기</button></p></div>
+    <div class="sect"><h4>서비스</h4>${svcHtml}</div>
+    <div class="sect"><h4>연결</h4>${es.length ? es.map((e) => connHtml(e, name)).join('') : '<p class="muted">선언된 연결이 없습니다.</p>'}</div>
+    <div class="sect"><h4>메모</h4><form class="memo-form" id="memo-form"><input id="memo-in" maxlength="500" value="${esc(a.memo)}" aria-label="메모"><button>저장</button></form>
+      <p class="note" id="memo-msg" role="status"></p></div>
+    <div class="sect"><h4>상태 변화</h4>${await eventsHtml(name)}</div>`, { host: name });
+  if (focusSid && !quiet) { const el = document.getElementById(`svc-${focusSid}`); if (el) el.scrollIntoView({ block: 'center' }); }
+  bindHostDrawer(name);
+}
+
+function bindHostDrawer(name) {
+  const hk = $('#hk');
+  if (hk) hk.addEventListener('click', async () => {
+    if (!confirm(`${name}의 바뀐 호스트 키를 신뢰할까요? 서버를 교체했거나 재설치한 경우에만 승인하세요.`)) return;
+    try { await api('POST', '/api/hostkey/accept', { host: name }); hk.textContent = '승인됨'; hk.disabled = true; } catch (err) { fail(err); }
+  });
+  $('#memo-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('POST', '/api/memo', { kind: f.dataset.kind, id: f.dataset.id, field: f.dataset.field, value: f.querySelector('input').value });
-      f.querySelector('button').textContent = '저장됨';
-      VIEWS.status();
-    } catch (err) { alert(err.message); }
-  }));
-}
-
-async function openHost(name) {
-  const h = lastStatus.hosts[name];
-  openDrawer(`<h3>${esc(name)}</h3><p>${badge(h.overall)} ${!['ok', h.overall].includes(h.status) ? badge(h.status) : ''}</p>
-    <dl><dt>IP</dt><dd>${esc(h.ip)}${h.addrs && h.addrs.length > 1 ? ` (전체: ${esc(h.addrs.join(', '))})` : ''}</dd>
-    <dt>OS</dt><dd>${esc(h.os)}</dd><dt>업무</dt><dd>${esc(h.group)}</dd><dt>점검 시각</dt><dd>${esc(fmtTime(h.ts))}</dd></dl>
-    ${(h.reasons || []).length ? `<div class="sect"><h3>사유</h3><ul>${h.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
-    <div class="sect"><h3>메모</h3>${memoForm('hosts', name, 'memo', h.memo)}</div>
-    <div class="sect"><h3>상태 변화</h3>${await eventsHtml(name)}</div>`);
-  bindMemo();
-}
-
-async function openService(sid) {
-  const v = lastStatus.services[sid];
-  openDrawer(`<h3>${esc(sid)}</h3><p>${badge(v.status)}</p>
-    <dl><dt>서버</dt><dd>${esc(v.host)}</dd><dt>종류</dt><dd>${esc(v.type)}</dd><dt>포트</dt><dd>${esc((v.ports || []).join(', '))}</dd>
-    <dt>PID</dt><dd>${esc((v.pids || []).join(', ') || '-')}</dd></dl>
-    ${(v.reasons || []).length ? `<div class="sect"><h3>사유</h3><ul>${v.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
-    ${v.action ? `<div class="sect"><h3>조치</h3><p class="muted">같은 경로로 뜬 톰캣 중 포트를 쥐지 않은 쪽을 종료합니다. 포트 보유를 확인할 수 없으면 승인 대기로 넘어갑니다.</p>
-      <button id="act-run" data-action="${esc(v.action)}">중복 톰캣 정리</button><p class="note" id="act-out"></p></div>` : ''}
-    ${['postgres', 'oracle', 'tibero'].includes(v.type) ? '<div class="sect"><h3>DB 점검</h3><button id="db-run">DB 점검 실행</button><div id="db-out"></div></div>' : ''}
-    <div class="sect"><h3>용도</h3>${memoForm('services', sid, 'purpose', v.purpose)}</div>
-    <div class="sect"><h3>상태 변화</h3>${await eventsHtml(sid)}</div>`);
-  bindMemo();
-  const ab = $('#act-run');
-  if (ab) ab.addEventListener('click', async () => {
-    if (!confirm(`${sid}의 중복 톰캣을 정리할까요?`)) return;
+      await api('POST', '/api/assets', { hosts: [{ name, memo: $('#memo-in').value || null }] });
+      assetHost(name).memo = $('#memo-in').value;
+      $('#memo-msg').textContent = '저장했습니다.';
+    } catch (err) { $('#memo-msg').textContent = err.message; }
+  });
+  $$('#drawer .edit').forEach((b) => b.addEventListener('click', () => openEditByKey(b.dataset.kind, b.dataset.key)));
+  $$('#drawer .act').forEach((ab) => ab.addEventListener('click', async () => {
+    const sid = ab.dataset.sid, out = $(`#out-${CSS.escape(sid)}`);
+    if (!confirm(`${sid}의 중복 톰캣을 정리할까요? 포트를 쥐지 않은 쪽을 종료합니다.`)) return;
     ab.disabled = true;
     try {
       const r = await api('POST', '/api/act', { action: ab.dataset.action, service: sid });
       const how = { TERM: '정상 종료', KILL: '강제 종료', gone: '이미 없음', mismatch: '명령줄이 달라 건너뜀' };
-      $('#act-out').textContent = r.status === 'done'
-        ? '처리 결과: ' + (r.detail.killed.map(([pid, h]) => `PID ${pid} ${how[h] || h}`).join(', ') || '기록 없음')
+      out.textContent = r.status === 'done'
+        ? '처리 결과: ' + (r.detail.killed.map(([pid, hw]) => `PID ${pid} ${how[hw] || hw}`).join(', ') || '기록 없음')
         : r.status === 'pending' ? `승인 대기 #${r.detail.request_id}로 넘겼습니다: ${r.detail.reason}`
         : r.status === 'error' ? `조치 실패: ${r.detail.error || ''}` : `조치하지 않았습니다: ${r.detail}`;
       updatePendingCount();
-    } catch (err) { $('#act-out').textContent = err.message; }
+    } catch (err) { out.textContent = err.message; }
     finally { ab.disabled = false; }
-  });
-  const b = $('#db-run');
-  if (b) b.addEventListener('click', async () => {
-    b.disabled = true; b.textContent = '점검 중…';
+  }));
+  $$('#drawer .dbrun').forEach((b) => b.addEventListener('click', async () => {
+    const sid = b.dataset.sid, out = $(`#out-${CSS.escape(sid)}`);
+    b.disabled = true; out.textContent = 'DB에 접속하는 중…';
     try {
       const r = await api('POST', '/api/db/run', { service: sid });
-      const sess = r.sessions ? Object.entries(r.sessions).map(([k, n]) => `<li>${esc(k)}: ${esc(n)}개</li>`).join('') : '';
-      $('#db-out').innerHTML = r.login_ok
-        ? `<p>${badge('ok')} 로그인 성공</p>${r.sessions ? `<p>접속처별 세션</p><ul>${sess || '<li>없음</li>'}</ul>` : '<p class="muted">세션 조회 권한이 없어 로그인만 확인했습니다.</p>'}
-           ${r.lock_waits !== null ? `<p>락 대기 ${esc(r.lock_waits)}건</p>` : ''}`
-        : `<p>${badge('fail')} ${esc(r.error)}</p>`;
-    } catch (err) { $('#db-out').textContent = err.message; }
-    finally { b.disabled = false; b.textContent = 'DB 점검 실행'; }
+      out.textContent = r.login_ok
+        ? `로그인 성공${r.sessions ? `, 세션 ${Object.values(r.sessions).reduce((x, y) => x + y, 0)}개 (${Object.entries(r.sessions).map(([k, n]) => `${k} ${n}`).join(', ')})` : ' (세션 조회 권한 없음)'}${r.lock_waits ? `, 락 대기 ${r.lock_waits}건` : ''}`
+        : `실패: ${r.error}`;
+    } catch (err) { out.textContent = err.message; }
+    finally { b.disabled = false; }
+  }));
+}
+
+// ---------- 자산 ----------
+const OSES = ['linux', 'solaris10', 'windows'];
+const SVC_TYPES = ['tomcat', 'python', 'nginx', 'apache', 'iis', 'postgres', 'oracle', 'tibero'];
+const KEY = { hosts: 'name', services: 'id', devices: 'id', domains: 'name' };
+// [필드, 이름, 입력 종류, 선택지/필수]
+const FIELDS = {
+  hosts: [['name', '이름', 'text', 'req'], ['ip', 'IP (SSH 접속용)', 'text', 'req'], ['os', 'OS', 'select', OSES], ['group', '업무', 'text'],
+    ['credential', '접속 계정', 'cred'], ['sudo_credential', 'sudo 계정 (비우면 접속 계정)', 'cred'], ['port', 'SSH 포트 (기본 22)', 'int'],
+    ['service_ip', '서비스 IP (SSH IP와 다를 때)', 'text'], ['legacy_algos', '옛 SSH 방식 허용 (Solaris 10)', 'bool'], ['memo', '메모', 'text']],
+  services: [['id', '이름(id)', 'text', 'req'], ['host', '서버', 'host', 'req'], ['type', '종류', 'select', SVC_TYPES], ['ports', '포트 (쉼표로 구분)', 'ints'],
+    ['home', '톰캣 경로 (CATALINA_BASE, 톰캣은 필수)', 'text'], ['health_url', '헬스 URL (있으면 "완전 정상"까지 확인)', 'text'], ['purpose', '용도', 'text'],
+    ['connects_to', '연결 대상 id (쉼표)', 'list'], ['log_files', '로그 파일 (쉼표)', 'list'], ['config_files', '설정 파일 (쉼표)', 'list'],
+    ['match', '프로세스 패턴 (python만)', 'text'], ['db.credential', 'DB 계정', 'cred'], ['db.sid', 'DB SID', 'text'], ['db.dbname', 'DB 이름', 'text'], ['db.port', 'DB 포트', 'int']],
+  devices: [['id', '이름(id)', 'text', 'req'], ['type', '종류', 'select', ['l4', 'waf']], ['address', '주소 (host:port)', 'text'], ['vip', 'VIP (host:port)', 'text'],
+    ['members', '멤버 서비스 id (쉼표)', 'list'], ['connects_to', '연결 대상 id (쉼표)', 'list']],
+  domains: [['name', '도메인', 'text', 'req'], ['entry', '진입점 (첫 노드 id)', 'node', 'req'], ['was', '처리 WAS id (쉼표, 진단 범위를 좁힘)', 'list'],
+    ['expect_ip', '기대 IP (쉼표)', 'list'], ['url_path', '확인할 경로', 'text'], ['dns_server', 'DNS 서버 IP', 'text'], ['probe_from', '점검 출발 서버 (내부 도메인일 때)', 'host']],
+};
+let akind = 'hosts';
+let credNames = [];
+const selected = new Set();
+
+VIEWS.assets = async () => {
+  S.assets = await api('GET', '/api/assets');
+  try { credNames = (await api('GET', '/api/credentials')).items.map((i) => i.name); } catch (err) { credNames = []; }
+  if (!S.map) S.map = await api('GET', '/api/map');
+  showInvErrors(S.assets.errors || []);
+  renderAssets();
+};
+$$('.subtabs button').forEach((b) => b.addEventListener('click', () => {
+  akind = b.dataset.kind;
+  $$('.subtabs button').forEach((x) => x.classList.toggle('on', x === b));
+  selected.clear();
+  renderAssets();
+}));
+$('#a-q').addEventListener('input', () => renderAssets());
+$('#a-group').addEventListener('change', () => renderAssets());
+
+const list = (v) => (Array.isArray(v) ? v.join(', ') : v ?? '');
+function renderAssets() {
+  const A = S.assets;
+  const gsel = $('#a-group'), gcur = gsel.value;
+  const groups = [...new Set(A.hosts.map((h) => h.group || '미분류'))].sort();
+  gsel.innerHTML = '<option value="">업무 전체</option>' + groups.map((g) => `<option${g === gcur ? ' selected' : ''}>${esc(g)}</option>`).join('');
+  gsel.hidden = !['hosts', 'services'].includes(akind);
+  const q = $('#a-q').value.trim().toLowerCase(), g = gsel.value;
+  const hostGroup = Object.fromEntries(A.hosts.map((h) => [h.name, h.group || '미분류']));
+  const match = (d) => !q || JSON.stringify(d).toLowerCase().includes(q);
+  const inGroup = (d) => !g || (akind === 'hosts' ? (d.group || '미분류') === g : akind === 'services' ? hostGroup[d.host] === g : true);
+  const rows = (A[akind] || []).filter((d) => match(d) && inGroup(d));
+  const svcByHost = {};
+  A.services.forEach((s) => (svcByHost[s.host] ||= []).push(s));
+  const sw = (v) => (v ? st(svcWord(S.status && S.status.services[v.id] ? S.status.services[v.id] : { status: v.status })) : '');
+  const COLS = {
+    hosts: [['', (d) => `<input type="checkbox" class="sel" data-key="${esc(d.name)}"${selected.has(d.name) ? ' checked' : ''} aria-label="${esc(d.name)} 선택">`, 'chk'],
+      ['이름', (d) => `<b>${esc(d.name)}</b>`], ['IP', (d) => `<span class="mono">${esc(d.ip)}</span>`],
+      ['OS·버전', (d) => esc((d.facts && d.facts.os) || d.os), 'wrap os'], ['업무', (d) => esc(d.group)],
+      ['접속 계정', (d) => d.credential ? esc(d.credential) : '<span class="st warn">지정 안 됨</span>'],
+      ['마지막 접속 시험', (d) => d.cred_test ? `${st(W(errText(d.cred_test.result), d.cred_test.result === 'ok' ? 'ok' : 'fail'))} <span class="muted">${esc(fmtShort(d.cred_test.ts))}</span>` : '<span class="muted">안 함</span>'],
+      ['서비스', (d) => (svcByHost[d.name] || []).map((s) => `${esc(s.type)}:${esc((s.ports || []).join('/'))}${s.version ? ` <span class="muted">${esc(s.version)}</span>` : ''}`).join('<br>'), 'wrap'],
+      ['SSH', (d) => st(sshWord(d.status ? { status: d.status } : null))], ['메모', (d) => esc(d.memo), 'wrap']],
+    services: [['이름', (d) => `<b>${esc(d.id)}</b>`], ['서버', (d) => esc(d.host)], ['종류', (d) => esc(d.type)], ['포트', (d) => esc(list(d.ports))],
+      ['버전', (d) => esc(d.version)], ['용도', (d) => esc(d.purpose), 'wrap'], ['연결 대상', (d) => esc(list(d.connects_to)), 'wrap'], ['상태', (d) => sw(d)]],
+    devices: [['이름', (d) => `<b>${esc(d.id)}</b>`], ['종류', (d) => esc((d.type || '').toUpperCase())], ['주소', (d) => `<span class="mono">${esc(d.vip || d.address)}</span>`],
+      ['멤버', (d) => esc(list(d.members)), 'wrap'], ['연결 대상', (d) => esc(list(d.connects_to)), 'wrap']],
+    domains: [['도메인', (d) => `<b class="mono">${esc(d.name)}</b>`], ['진입점', (d) => esc(d.entry)], ['처리 WAS', (d) => d.was && d.was.length ? esc(list(d.was)) : '<span class="muted">지정 안 됨</span>'],
+      ['기대 IP', (d) => `<span class="mono">${esc(list(d.expect_ip))}</span>`], ['경로', (d) => esc(d.url_path || '/')]],
+  };
+  const cols = COLS[akind];
+  $('#a-table thead').innerHTML = `<tr>${cols.map(([t, , c]) => `<th class="${c || ''}">${c === 'chk' ? '<input type="checkbox" id="sel-all" aria-label="모두 선택">' : esc(t)}</th>`).join('')}</tr>`;
+  $('#a-table tbody').innerHTML = rows.map((d) => `<tr class="click" data-key="${esc(d[KEY[akind]])}">${cols.map(([, f, c]) => `<td class="${c || ''}">${f(d)}</td>`).join('')}</tr>`).join('')
+    || `<tr><td colspan="${cols.length}" class="empty">${(A[akind] || []).length ? '조건에 맞는 항목이 없습니다.'
+      : '<b>아직 없습니다.</b> "추가"를 누르거나, AI에게 <code>svcmon assets import</code>로 넣게 하세요(형식은 CLAUDE.md).'}</td></tr>`;
+  $$('#a-table tbody tr.click').forEach((tr) => tr.addEventListener('click', (e) => {
+    if (e.target.classList.contains('sel')) return;
+    openEditByKey(akind, tr.dataset.key);
+  }));
+  $$('#a-table .sel').forEach((c) => c.addEventListener('change', () => { c.checked ? selected.add(c.dataset.key) : selected.delete(c.dataset.key); renderBulk(); }));
+  const all = $('#sel-all');
+  if (all) all.addEventListener('change', () => { rows.forEach((d) => (all.checked ? selected.add(d.name) : selected.delete(d.name))); renderAssets(); });
+  renderBulk();
+}
+function renderBulk() {
+  $('#bulk').hidden = akind !== 'hosts' || !selected.size;
+  $('#bulk-n').textContent = `서버 ${selected.size}대 선택`;
+  $('#bulk-cred').innerHTML = credNames.map((n) => `<option>${esc(n)}</option>`).join('') || '<option value="">(계정 화면에서 먼저 저장)</option>';
+}
+$('#bulk-apply').addEventListener('click', async () => {
+  const c = $('#bulk-cred').value;
+  if (!c) return;
+  try {
+    const r = await api('POST', '/api/assets', { hosts: [...selected].map((name) => ({ name, credential: c })) });
+    $('#a-msg').textContent = `서버 ${r.updated}대의 접속 계정을 ${c}(으)로 바꿨습니다.`;
+    selected.clear();
+    VIEWS.assets();
+  } catch (err) { $('#a-msg').textContent = err.message; }
+});
+$('#asset-add').addEventListener('click', () => openEdit(akind, null));
+$('#facts-run').addEventListener('click', async (e) => {
+  const b = e.target;
+  b.disabled = true; $('#a-msg').textContent = '서버마다 OS·미들웨어 버전을 묻고 있습니다…';
+  try { const r = await api('POST', '/api/facts/run', {}); $('#a-msg').textContent = `서버 ${Object.keys(r.hosts).length}대의 정보를 모았습니다.`; VIEWS.assets(); }
+  catch (err) { $('#a-msg').textContent = err.message; }
+  finally { b.disabled = false; }
+});
+
+async function openEditByKey(kind, key) {
+  if (!S.assets) S.assets = await api('GET', '/api/assets');
+  const doc = (S.assets[kind] || []).find((d) => String(d[KEY[kind]]) === String(key));
+  if (!credNames.length) { try { credNames = (await api('GET', '/api/credentials')).items.map((i) => i.name); } catch (err) { /* 잠금 */ } }
+  openEdit(kind, doc || null);
+}
+const getPath = (d, p) => p.split('.').reduce((o, k) => (o ? o[k] : undefined), d);
+function inputFor([f, label, type, opt], doc) {
+  const v = doc ? getPath(doc, f) : undefined;
+  const id = `e-${f.replace('.', '-')}`;
+  const ro = doc && f === KEY[editKind] ? ' readonly title="이름은 바꿀 수 없습니다(다른 자산이 이 이름을 참조함). 지우고 새로 추가하세요."' : '';
+  const req = opt === 'req' ? ' required' : '';
+  if (type === 'bool') return `<label class="check"><input type="checkbox" id="${id}"${v ? ' checked' : ''}> ${esc(label)}</label>`;
+  if (type === 'select') return `<label>${esc(label)}<select id="${id}">${opt.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+  let dl = '';
+  if (type === 'cred') dl = credNames;
+  if (type === 'host') dl = S.assets.hosts.map((h) => h.name);
+  if (type === 'node') dl = [...S.assets.services.map((s) => s.id), ...S.assets.devices.map((d) => d.id)];
+  const listAttr = dl ? ` list="dl-${id}"` : '';
+  const dlHtml = dl ? `<datalist id="dl-${id}">${dl.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>` : '';
+  return `<label>${esc(label)}<input id="${id}" value="${esc(Array.isArray(v) ? v.join(', ') : v ?? '')}"${listAttr}${req}${ro} autocomplete="off">${dlHtml}</label>`;
+}
+let editKind = 'hosts';
+function openEdit(kind, doc) {
+  editKind = kind;
+  const name = { hosts: '서버', services: '서비스', devices: '장비', domains: '도메인' }[kind];
+  openDrawer(`<h3 class="title">${doc ? `${esc(doc[KEY[kind]])} 고치기` : `${name} 추가`}</h3>
+    <p class="muted" style="margin:4px 0 0">빈 칸은 저장하면 지워집니다. 저장 전에 전체 자산과 맞는지 검사합니다.</p>
+    <form class="edit-form sect" id="edit-form" autocomplete="off">${FIELDS[kind].map((f) => inputFor(f, doc)).join('')}
+      <div class="btns"><button>저장</button>${doc ? '<button type="button" class="danger" id="e-del">지우기</button>' : ''}</div>
+      <div class="error" id="e-err" role="alert"></div></form>`);
+  $('#edit-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const item = {};
+    const db = { ...((doc && doc.db) || {}) };
+    for (const [f, , type] of FIELDS[kind]) {
+      const el = document.getElementById(`e-${f.replace('.', '-')}`);
+      let v;
+      if (type === 'bool') v = el.checked || null;
+      else {
+        const s = el.value.trim();
+        if (!s) v = null;
+        else if (type === 'int') v = Number(s);
+        else if (type === 'ints') v = s.split(/[\s,]+/).filter(Boolean).map(Number);
+        else if (type === 'list') v = s.split(/[\s,]+/).filter(Boolean);
+        else v = s;
+      }
+      if (f.startsWith('db.')) { if (v === null) delete db[f.slice(3)]; else db[f.slice(3)] = v; } else item[f] = v;
+    }
+    if (kind === 'services') item.db = Object.keys(db).filter((k) => k !== 'env').length ? db : null;
+    try {
+      await api('POST', '/api/assets', { [kind]: [item] });
+      closeDrawer();
+      S.map = null;
+      if (current === 'assets') VIEWS.assets(); else refresh();
+    } catch (err) {
+      $('#e-err').innerHTML = ((err.data && err.data.errors) || [err.message]).map(esc).join('<br>');
+    }
+  });
+  const del = $('#e-del');
+  if (del) del.addEventListener('click', async () => {
+    if (!confirm(`${doc[KEY[kind]]}을(를) 자산에서 지울까요? 서버에는 아무것도 하지 않습니다.`)) return;
+    try { await api('POST', '/api/assets', { [kind]: [{ [KEY[kind]]: doc[KEY[kind]], _delete: true }] }); closeDrawer(); VIEWS.assets(); }
+    catch (err) { $('#e-err').innerHTML = ((err.data && err.data.errors) || [err.message]).map(esc).join('<br>'); }
   });
 }
 
-// ---------- 자격 증명 ----------
+// ---------- 계정 ----------
 VIEWS.credentials = async () => {
   const d = await api('GET', '/api/credentials');
   $('#cred-missing').innerHTML = d.missing_names.length
-    ? `<div class="warnbox">인벤토리가 쓰는데 값이 없는 이름: ${d.missing_names.map(esc).join(', ')}. 아래에서 입력하세요.</div>` : '';
-  $('#cred-table tbody').innerHTML = d.items.map((i) => `<tr><td>${esc(i.name)}</td><td>${esc(i.user)}</td>
-    <td>${i.has_password ? '설정됨' : '-'}</td><td>${i.has_key ? '설정됨' : '-'}</td><td>${esc(i.refs)}곳</td>
-    <td>${esc(fmtTime(i.updated))}</td><td><button class="ghost ctest" data-name="${esc(i.name)}">연결 시험</button>
-    <span class="ctest-out" data-for="${esc(i.name)}"></span></td></tr>`).join('')
-    || '<tr><td colspan="7" class="muted">저장된 자격 증명이 없습니다.</td></tr>';
-  document.querySelectorAll('.ctest').forEach((b) => b.addEventListener('click', async () => {
-    const out = document.querySelector(`.ctest-out[data-for="${CSS.escape(b.dataset.name)}"]`);
+    ? `<div class="warnbox">자산이 쓰는데 금고에 없는 계정: ${d.missing_names.map(esc).join(', ')}. 아래에서 저장하세요.</div>` : '';
+  $('#cred-table tbody').innerHTML = d.items.map((i) => {
+    const used = [...i.hosts, ...i.services.map((s) => `${s}(DB)`)];
+    return `<tr class="click" data-name="${esc(i.name)}"><td><b>${esc(i.name)}</b></td><td>${esc(i.user)}</td>
+    <td>${i.has_password ? '저장됨' : '-'}</td><td>${i.has_key ? '저장됨' : '-'}</td>
+    <td class="wrap" title="${esc(used.join(', '))}">${used.length ? `${used.length}곳: ${esc(used.slice(0, 6).join(', '))}${used.length > 6 ? ' …' : ''}` : '<span class="muted">안 씀</span>'}</td>
+    <td>${esc(fmtShort(i.updated))}</td><td><button class="ghost ctest" data-name="${esc(i.name)}">연결 시험</button>
+    <span class="ctest-out" data-for="${esc(i.name)}"></span></td></tr>`;
+  }).join('') || '<tr><td colspan="7" class="empty"><b>저장된 계정이 없습니다.</b> 아래에서 추가하세요.</td></tr>';
+  $$('#cred-table tr.click').forEach((tr) => tr.addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    const i = d.items.find((x) => x.name === tr.dataset.name);
+    $('#c-name').value = i.name; $('#c-user').value = i.user; $('#c-pw').focus();
+  }));
+  $$('.ctest').forEach((b) => b.addEventListener('click', async () => {
+    const out = $(`.ctest-out[data-for="${CSS.escape(b.dataset.name)}"]`);
     out.textContent = ' 시험 중…';
     try {
       const r = (await api('POST', '/api/credentials/test', { name: b.dataset.name })).results;
-      const parts = Object.entries(r).map(([h, s]) => `${h}: ${s === 'ok' ? '성공' : s === 'auth' ? '인증 실패' : s === 'timeout' ? '타임아웃' : s}`);
-      out.textContent = ' ' + (parts.join(', ') || '이 이름으로 접속하는 서버가 없습니다');
+      const parts = Object.entries(r).map(([h, s]) => `${h} ${errText(s)}`);
+      out.textContent = ' ' + (parts.join(', ') || '이 계정으로 접속하는 서버가 없습니다');
     } catch (err) { out.textContent = ' ' + err.message; }
   }));
 };
-
 $('#cred-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
     await api('POST', '/api/credentials', { name: $('#c-name').value, user: $('#c-user').value, password: $('#c-pw').value,
       key_text: $('#c-key').value, key_pass: $('#c-keypass').value });
-    $('#cred-msg').textContent = `${$('#c-name').value} 저장됨`;
+    $('#cred-msg').textContent = `${$('#c-name').value}을(를) 저장했습니다.`;
     ['#c-pw', '#c-key', '#c-keypass'].forEach((s) => { $(s).value = ''; });
     VIEWS.credentials();
   } catch (err) { $('#cred-msg').textContent = err.message; }
 });
-
+$('#csv-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('POST', '/api/credentials/import', { csv: $('#csv-text').value });
+    $('#csv-text').value = '';
+    $('#csv-msg').textContent = `계정 ${r.saved}개를 저장했습니다. 붙여 넣은 원본(메모장 등)은 지우세요.`;
+    VIEWS.credentials();
+  } catch (err) { $('#csv-msg').textContent = err.message; }
+});
 $('#master-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if ($('#m-new').value !== $('#m-new2').value) { $('#master-msg').textContent = '새 비밀번호 두 개가 다릅니다.'; return; }
@@ -304,116 +605,219 @@ $('#master-form').addEventListener('submit', async (e) => {
 });
 
 // ---------- 연결 지도 ----------
-const EDGE_TEXT = { ok: '정상', broken: '끊김', idle: '유휴(선언됐지만 연결 없음)', undeclared: '미등록 연결', unknown: '확인 불가' };
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 let cy = null;
-VIEWS.links = async () => {
-  const [lk, st] = await Promise.all([api('GET', '/api/links'), api('GET', '/api/status')]);
-  $('#links-ts').textContent = lk.ts ? `마지막 연결 점검 ${fmtTime(lk.ts)}` : '아직 연결 점검을 하지 않았습니다';
-  const color = { ok: cssVar('--ok'), broken: cssVar('--fail'), idle: cssVar('--unknown'), undeclared: cssVar('--accent'), unknown: cssVar('--unknown') };
-  const nodeBg = { ok: cssVar('--ok-bg'), warn: cssVar('--warn-bg'), fail: cssVar('--fail-bg'), unknown: cssVar('--unknown-bg') };
-  const nodeLine = { ok: cssVar('--ok'), warn: cssVar('--warn'), fail: cssVar('--fail'), unknown: cssVar('--unknown') };
-  $('#links-legend').innerHTML = ['ok', 'broken', 'idle', 'undeclared', 'unknown'].map((s) =>
-    `<span><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke="${esc(color[s])}" stroke-width="3" ${['idle', 'undeclared'].includes(s) ? 'stroke-dasharray="5 4"' : ''}/></svg> ${esc(EDGE_TEXT[s])}</span>`).join('');
+let mapFp = '';
+let focusId = null;
+const TIER = { waf: 0, l4: 1, nginx: 2, apache: 2, iis: 2, host: 3, tomcat: 3, python: 3, postgres: 4, oracle: 4, tibero: 4 };
+const MAX_ROWS = 22;
 
-  const ids = new Set();
-  lk.edges.forEach((e) => { ids.add(e.src); ids.add(e.dst); });
-  const nodes = [...ids].map((id) => {
-    const s = st.services[id];
-    const kind = id.startsWith('host:') ? 'host' : s ? 'service' : 'device';
-    const stat = s ? s.status : 'unknown';
-    return { data: { id, label: id.replace('host:', '서버 '), kind, bg: kind === 'service' ? nodeBg[stat] || nodeBg.unknown : cssVar('--surface'),
-      line: kind === 'service' ? nodeLine[stat] || nodeLine.unknown : cssVar('--muted') } };
+function edgeColor(state) {
+  return { ok: cssVar('--ok'), broken: cssVar('--fail'), idle: cssVar('--idle'), undeclared: cssVar('--warn'), unknown: cssVar('--idle') }[state] || cssVar('--idle');
+}
+function nodeColors(status) {
+  const m = { ok: ['--ok-bg', '--ok'], warn: ['--warn-bg', '--warn'], fail: ['--fail-bg', '--fail'] }[status] || ['--raised', '--line'];
+  return { bg: cssVar(m[0]), line: cssVar(m[1]) };
+}
+function elementsOf(m) {
+  const nodes = m.nodes.map((n) => ({ data: { id: n.id, kind: n.kind, group: n.group,
+    label: n.kind === 'device' ? `${n.id}\n${(n.type || '').toUpperCase()} ${n.ip}` : `${n.id}\n${n.host} ${n.ip}`, ...nodeColors(n.status) } }));
+  const edges = m.edges.map((e) => ({ data: { id: `${e.src}>${e.dst}`, source: e.src, target: e.dst, state: e.state, color: edgeColor(e.state),
+    label: e.state === 'broken' ? '끊김' : '' } }));
+  return [...nodes, ...edges];
+}
+function layoutPositions(m) {
+  // 종류별 고정 열(WAF→L4→WEB→WAS→DB). 열이 길면 옆으로 접어 한 화면에 들어오게 한다
+  const cols = {};
+  const sorted = [...m.nodes].sort((a, b) => (a.group || '').localeCompare(b.group || '') || a.id.localeCompare(b.id));
+  sorted.forEach((n) => { (cols[TIER[n.type] ?? 3] ||= []).push(n.id); });
+  const pos = {};
+  let x = 0;
+  Object.keys(cols).map(Number).sort((a, b) => a - b).forEach((t) => {
+    const ids = cols[t];
+    const sub = Math.ceil(ids.length / MAX_ROWS);
+    const rows = Math.ceil(ids.length / sub);
+    ids.forEach((id, i) => { pos[id] = { x: x + Math.floor(i / rows) * 190, y: (i % rows - (rows - 1) / 2) * 62 }; });
+    x += sub * 190 + 90;
   });
-  const edges = lk.edges.map((e) => ({ data: { id: `${e.src}>${e.dst}`, source: e.src, target: e.dst, state: e.state,
-    color: color[e.state] || color.unknown, label: e.state === 'broken' ? e.reason.split(':')[0] : '' } }));
-
-  if (cy) cy.destroy();
-  $('#links-graph').innerHTML = lk.edges.length ? '' : '<p class="muted" style="padding:16px">연결 점검 결과가 없습니다. 연결 점검 실행을 누르세요.</p>';
-  if (!lk.edges.length) { cy = null; } else {
-    // 들어오는 선이 없는 노드부터 몇 단계 떨어졌는지로 열을 정해 왼쪽→오른쪽(WAF→L4→WEB→WAS→DB)으로 놓는다
-    const depth = {};
-    const incoming = new Set(lk.edges.map((e) => e.dst));
-    let frontier = [...ids].filter((id) => !incoming.has(id));
-    frontier.forEach((id) => { depth[id] = 0; });
-    for (let d = 1; frontier.length && d < 20; d++) {
-      const next = [];
-      for (const e of lk.edges) if (frontier.includes(e.src) && (depth[e.dst] ?? -1) < d) { depth[e.dst] = d; next.push(e.dst); }
-      frontier = [...new Set(next)];
-    }
-    // 서비스는 종류로 열을 고정(WEB 2, WAS 3, DB 4), 장비는 그래프 깊이, 서버 노드는 WAS 열
-    const TIER = { nginx: 2, apache: 2, iis: 2, tomcat: 3, python: 3, postgres: 4, oracle: 4, tibero: 4 };
-    const tier = (id) => id.startsWith('host:') ? 3 : (st.services[id] ? TIER[st.services[id].type] : undefined) ?? Math.min(depth[id] ?? 0, 1);
-    const cols = {};
-    [...ids].sort().forEach((id) => { (cols[tier(id)] ||= []).push(id); });
-    const pos = {};
-    const used = Object.keys(cols).map(Number).sort((a, b) => a - b); // 빈 열은 건너뛴다
-    used.forEach((d, col) => cols[d].forEach((id, i) => { pos[id] = { x: col * 210, y: (i - (cols[d].length - 1) / 2) * 70 }; }));
-    cy = cytoscape({
-      container: $('#links-graph'), elements: [...nodes, ...edges], wheelSensitivity: 0.2,
-      layout: { name: 'preset', positions: (n) => pos[n.id()], fit: true, padding: 30 },
-      style: [
-        { selector: 'node', style: { label: 'data(label)', 'font-size': 12, color: cssVar('--ink'), 'text-valign': 'center', 'text-halign': 'center',
-          'background-color': 'data(bg)', 'border-color': 'data(line)', 'border-width': 2, shape: 'round-rectangle', width: 'label', height: 30, padding: 10,
-          'font-family': getComputedStyle(document.body).fontFamily } },
-        { selector: 'node[kind = "device"]', style: { shape: 'diamond', height: 46, 'border-style': 'double', 'border-width': 3 } },
-        { selector: 'node[kind = "host"]', style: { 'border-style': 'dashed' } },
-        { selector: 'edge', style: { width: 2.5, 'line-color': 'data(color)', 'target-arrow-color': 'data(color)', 'target-arrow-shape': 'triangle',
-          'curve-style': 'bezier', label: 'data(label)', 'font-size': 11, color: cssVar('--fail'), 'text-background-color': cssVar('--surface'),
-          'text-background-opacity': 1, 'text-background-padding': 2 } },
-        { selector: 'edge[state = "broken"]', style: { width: 4 } },
-        { selector: 'edge[state = "idle"], edge[state = "undeclared"]', style: { 'line-style': 'dashed' } },
-      ],
-    });
-    cy.on('tap', 'edge', (ev) => {
-      const e = lk.edges.find((x) => `${x.src}>${x.dst}` === ev.target.id());
-      openDrawer(`<h3>${esc(e.src)} → ${esc(e.dst)}</h3><p><span class="badge ${e.state === 'broken' ? 'fail' : e.state === 'ok' ? 'ok' : 'unknown'}">${esc(EDGE_TEXT[e.state])}</span></p>
-        <dl><dt>인벤토리</dt><dd>${e.declared ? '선언됨' : '없음'}</dd><dt>실제 연결</dt><dd>${e.observed ? '보임' : '안 보임'}</dd>
-        <dt>접속 시험</dt><dd>${esc({ ok: '성공', refused: '거부', timeout: '타임아웃', error: '오류', skipped: '하지 않음' }[e.probe] || e.probe)}</dd>
-        <dt>판정</dt><dd>${esc(e.reason || '-')}</dd></dl>`);
-    });
+  return pos;
+}
+VIEWS.links = async (auto = false) => {
+  const [m, lk] = await Promise.all([api('GET', '/api/map'), api('GET', '/api/links')]);
+  S.map = m;
+  const ts = m.edges.some((e) => e.state !== 'unknown') ? lk.ts : null;
+  $('#links-ts').textContent = ts ? `마지막 연결 점검 ${fmtTime(ts)}` : '아직 연결 점검을 하지 않았습니다. 선은 자산에 선언된 연결이고, 상태는 점검 후에 나옵니다.';
+  $('#links-legend').innerHTML = ['ok', 'broken', 'idle', 'undeclared', 'unknown'].map((s) =>
+    `<span><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke="${esc(edgeColor(s))}" stroke-width="3" ${['idle', 'undeclared', 'unknown'].includes(s) ? 'stroke-dasharray="5 4"' : ''}/></svg>${esc(EDGE_WORD[s].text)}</span>`).join('')
+    + '<span>◇ L4·WAF</span>';
+  const groups = [...new Set(m.nodes.map((n) => n.group).filter(Boolean))].sort();
+  const gsel = $('#m-group'), gcur = gsel.value;
+  gsel.innerHTML = '<option value="">전체</option>' + groups.map((g) => `<option${g === gcur ? ' selected' : ''}>${esc(g)}</option>`).join('');
+  $('#m-ids').innerHTML = m.nodes.map((n) => `<option value="${esc(n.id)}">`).join('');
+  renderSuggest(lk.suggestions || []);
+  if (!m.nodes.length) {
+    if (cy) { cy.destroy(); cy = null; }
+    $('#links-graph').innerHTML = '<div class="empty"><b>자산이 없습니다.</b> 자산 화면에서 서비스와 연결 대상을 넣으면 지도가 그려집니다.</div>';
+    mapFp = '';
+    return;
   }
-  $('#links-suggest').innerHTML = lk.suggestions.length ? `<h3 style="margin:18px 0 8px">설정 파일에서 찾은 연결 제안</h3>
-    <table class="grid"><thead><tr><th>출발</th><th>목적지</th><th>근거 파일</th></tr></thead><tbody>${lk.suggestions.map((s) =>
-      `<tr><td>${esc(s.src)}</td><td>${esc(s.target)}${s.unknown ? ' <span class="muted">(인벤토리에 없음)</span>' : ''}</td><td>${esc(s.from_file)}</td></tr>`).join('')}</tbody></table>
-    <p class="muted">맞으면 services.yaml의 connects_to에 추가하세요.</p>` : '';
+  if (cy && m.fingerprint === mapFp) return; // 바뀐 게 없으면 다시 그리지 않는다(확대·초점 유지)
+  const sameNodes = cy && cy.nodes().length === m.nodes.length && m.nodes.every((n) => cy.$id(n.id).length);
+  mapFp = m.fingerprint;
+  if (sameNodes) { // 상태만 바뀜: 색·선만 갈아 끼운다
+    const els = elementsOf(m);
+    cy.batch(() => {
+      els.filter((e) => !e.data.source).forEach((e) => cy.$id(e.data.id).data(e.data));
+      cy.edges().remove();
+      cy.add(els.filter((e) => e.data.source));
+    });
+    applyView();
+    return;
+  }
+  drawMap(m);
 };
+function drawMap(m) {
+  if (cy) cy.destroy();
+  $('#links-graph').innerHTML = '';
+  const pos = layoutPositions(m);
+  cy = cytoscape({
+    container: $('#links-graph'), elements: elementsOf(m), wheelSensitivity: 0.25, minZoom: 0.08, maxZoom: 2.5,
+    layout: { name: 'preset', positions: (n) => pos[n.id()], fit: true, padding: 30 },
+    style: [
+      { selector: 'node', style: { label: 'data(label)', 'font-size': 11, color: cssVar('--ink'), 'text-valign': 'center', 'text-halign': 'center',
+        'text-wrap': 'wrap', 'background-color': 'data(bg)', 'border-color': 'data(line)', 'border-width': 1.5, shape: 'round-rectangle',
+        width: 150, height: 38, 'font-family': getComputedStyle(document.body).fontFamily } },
+      { selector: 'node[kind = "device"]', style: { shape: 'diamond', width: 160, height: 56 } },
+      { selector: 'node[kind = "host"]', style: { 'border-style': 'dashed' } },
+      { selector: 'node:selected', style: { 'border-width': 3, 'border-color': cssVar('--accent') } },
+      { selector: 'edge', style: { width: 2, 'line-color': 'data(color)', 'target-arrow-color': 'data(color)', 'target-arrow-shape': 'triangle',
+        'curve-style': 'bezier', label: 'data(label)', 'font-size': 10, color: cssVar('--fail'), 'text-background-color': cssVar('--surface'),
+        'text-background-opacity': 1, 'text-background-padding': 2 } },
+      { selector: 'edge[state = "broken"]', style: { width: 3.5 } },
+      { selector: 'edge[state = "idle"], edge[state = "undeclared"], edge[state = "unknown"]', style: { 'line-style': 'dashed' } },
+      { selector: '.dim', style: { display: 'none' } },
+    ],
+  });
+  cy.on('tap', 'node', (ev) => {
+    const n = S.map.nodes.find((x) => x.id === ev.target.id());
+    if (!n) return;
+    if (n.kind === 'device') openDevice(n); else openHost(n.host, n.kind === 'service' ? n.id : null);
+  });
+  // 노드를 두 번 누르면(dbltap) 그 노드의 위·아래 경로만 남긴다
+  cy.on('dbltap', 'node', (ev) => { focusId = ev.target.id(); applyView(true); });
+  cy.on('tap', 'edge', (ev) => {
+    const e = S.map.edges.find((x) => `${x.src}>${x.dst}` === ev.target.id());
+    if (e) openEdge(e);
+  });
+  applyView(true);
+}
+function applyView(fit = false) {
+  if (!cy) return;
+  const g = $('#m-group').value;
+  cy.batch(() => {
+    cy.elements().removeClass('dim');
+    let keep = cy.collection();
+    if (focusId && cy.$id(focusId).length) {
+      const n = cy.$id(focusId);
+      keep = n.union(n.predecessors()).union(n.successors());
+    } else {
+      focusId = null;
+      if (g) {
+        const ns = cy.nodes().filter((n) => n.data('group') === g);
+        keep = ns.union(ns.predecessors()).union(ns.successors().filter((x) => x.isEdge() || x.data('group') === g || !x.data('group')));
+      }
+    }
+    if (keep.length) cy.elements().not(keep).addClass('dim');
+  });
+  $('#m-all').hidden = !focusId && !g;
+  $('#m-hint').textContent = focusId ? `${focusId}에 이어진 경로만 보고 있습니다.` : '노드를 누르면 정보가, 두 번 누르면 그 노드에 이어진 경로만 보입니다.';
+  if (fit) cy.fit(cy.elements().not('.dim'), 40);
+}
+$('#m-group').addEventListener('change', () => { focusId = null; applyView(true); });
+$('#m-all').addEventListener('click', () => { focusId = null; $('#m-group').value = ''; applyView(true); });
+$('#m-q').addEventListener('change', () => {
+  const id = $('#m-q').value.trim();
+  if (!cy || !cy.$id(id).length) return;
+  focusId = id;
+  applyView(true);
+  cy.$(':selected').unselect();
+  cy.$id(id).select();
+});
+function openEdge(e) {
+  openDrawer(`<h3 class="title">${esc(e.src)} → ${esc(e.dst)}</h3>${st(edgeWord(e))}
+    <div class="sect"><dl class="kv"><dt>자산</dt><dd>${e.declared ? '선언된 연결' : '선언 안 됨(실제 연결만 보임)'}</dd>
+      <dt>실제 연결</dt><dd>${e.observed ? '지금 연결이 보임' : '지금은 안 보임'}</dd>
+      <dt>접속 시험</dt><dd>${esc({ ok: '성공', refused: '거부', timeout: '타임아웃', error: '오류', skipped: '하지 않음' }[e.probe] || e.probe)}</dd>
+      <dt>판정</dt><dd>${esc(e.reason || '-')}</dd>
+      ${e.fw && e.fw.check_cmd ? `<dt>확인 명령</dt><dd><code>${esc(e.fw.check_cmd)}</code></dd>` : ''}</dl>
+      ${e.fw && e.fw.evidence && e.fw.evidence.length ? `<h4 style="margin-top:12px">규칙</h4><pre class="script">${esc(e.fw.evidence.join('\n'))}</pre>` : ''}</div>`);
+}
+function openDevice(n) {
+  const es = S.map.edges.filter((e) => e.src === n.id || e.dst === n.id);
+  openDrawer(`<h3 class="title">${esc(n.id)}</h3><span class="muted">${esc((n.type || '').toUpperCase())} ${esc(n.ip)}</span>
+    <div class="sect"><h4>연결</h4>${es.map((e) => `<div class="conn">${st(edgeWord(e))}<span>${esc(e.src)} → ${esc(e.dst)}</span>${e.reason ? `<span class="r">${esc(e.reason)}</span>` : ''}</div>`).join('') || '<p class="muted">없음</p>'}</div>
+    <p><button class="ghost" id="dev-edit">자산 고치기</button></p>`);
+  $('#dev-edit').addEventListener('click', () => openEditByKey('devices', n.id));
+}
+function renderSuggest(sg) {
+  $('#links-suggest').innerHTML = sg.length ? `<h3 style="margin:18px 0 8px">설정 파일에서 찾은, 자산에 없는 연결</h3>
+    <div class="table-wrap"><table class="grid"><thead><tr><th>출발</th><th>목적지</th><th>근거 파일</th></tr></thead><tbody>${sg.map((s) =>
+      `<tr><td>${esc(s.src)}</td><td>${esc(s.target)}${s.unknown ? ' <span class="muted">(자산에 없음)</span>' : ''}</td><td class="mono">${esc(s.from_file)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="muted">맞으면 자산 화면에서 해당 서비스의 "연결 대상"에 추가하세요.</p>` : '';
+}
 $('#links-run').addEventListener('click', async (e) => {
   const b = e.target;
   b.disabled = true; b.textContent = '점검 중…';
   try { await api('POST', '/api/links/run', {}); await VIEWS.links(); }
-  catch (err) { if (!(err instanceof Locked)) alert(err.message); }
+  catch (err) { fail(err); }
   finally { b.disabled = false; b.textContent = '연결 점검 실행'; }
 });
 
-// ---------- 도메인 진단 ----------
-const MARK = { ok: '✓', warn: '⚠', fail: '✕', skip: '–' };
-const KIND_TEXT = { dns: 'DNS', waf: 'WAF', l4: 'L4', web: 'WEB', was: 'WAS', db: 'DB', other: '기타' };
+// ---------- 도메인 ----------
+const MARK = { ok: '✓', warn: '!', fail: '✕', skip: '–' };
+let domSel = null;
 VIEWS.diagnose = async () => {
   const d = await api('GET', '/api/domains');
-  $('#diag-domains').innerHTML = d.domains.map((x) => `<option value="${esc(x.name)}">`).join('');
-  if (!$('#diag-domain').value && d.domains.length) $('#diag-domain').value = d.domains[0].name;
+  $('#dom-list').innerHTML = d.domains.map((x) => {
+    const w = x.last ? (x.last.status === 'fail' ? W('원인 있음', 'fail') : W('끊긴 곳 없음', 'ok')) : W('진단 안 함', 'idle');
+    return `<li><button data-name="${esc(x.name)}"${x.name === domSel ? ' class="on"' : ''}><b>${esc(x.name)}</b>
+      <small>처리 WAS ${x.was.length ? esc(x.was.join(', ')) : '지정 안 됨'}</small>
+      <span>${st(w)} <small>${x.last ? esc(fmtTime(x.last.ts)) : ''}</small></span>
+      ${x.last && x.last.cause_node ? `<small>${esc(x.last.cause_node)}: ${esc(x.last.cause_summary)}</small>` : ''}</button></li>`;
+  }).join('') || '<li class="empty"><b>도메인이 없습니다.</b> 자산 화면의 도메인 탭에서 추가하세요.</li>';
+  $$('#dom-list button').forEach((b) => b.addEventListener('click', () => showDomain(b.dataset.name)));
+  if (domSel && d.domains.some((x) => x.name === domSel)) showDomain(domSel, true);
 };
-$('#diag-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const b = e.target.querySelector('button');
+async function showDomain(name, quiet = false) {
+  domSel = name;
+  $$('#dom-list button').forEach((b) => b.classList.toggle('on', b.dataset.name === name));
+  const last = await api('GET', `/api/diagnose?domain=${encodeURIComponent(name)}`);
+  $('#diag-out').innerHTML = `<div class="actions" style="margin-bottom:12px"><button id="diag-run">진단 실행</button>
+    <span class="muted">${last.result ? `지난 진단 ${esc(fmtTime(last.ts))}.` : '아직 진단하지 않았습니다.'} 진단은 최대 60초 걸립니다.</span></div><div id="diag-res"></div>`;
+  if (last.result) renderDiag(last.result);
+  $('#diag-run').addEventListener('click', () => runDiag(name));
+  if (!quiet && !last.result) runDiag(name);
+}
+async function runDiag(name) {
+  const b = $('#diag-run');
   b.disabled = true; b.textContent = '진단 중…';
-  $('#diag-out').innerHTML = '<p class="muted">구간마다 점검하고 있습니다. 최대 60초 걸립니다.</p>';
-  try {
-    const r = await api('POST', '/api/diagnose', { domain: $('#diag-domain').value.trim() });
-    const cause = r.cause ? r.cause.node : null;
-    $('#diag-out').innerHTML = `
-      <div class="verdict ${r.cause ? 'fail' : 'ok'}">${r.cause
-        ? `원인 후보: <b>${esc(r.cause.node)}</b> (${esc(KIND_TEXT[r.cause.kind] || r.cause.kind)}) — ${esc(r.cause.summary)}`
-        : '끊긴 구간을 찾지 못했습니다.'}<span class="muted"> ${esc(r.secs)}초</span></div>
-      <ol class="chain">${r.steps.map((s) => `
-        <li class="${esc(s.status)}${s.node === cause ? ' cause' : ''}">
-          <details${s.status !== 'ok' ? ' open' : ''}><summary><span class="mark" aria-label="${esc(STATE_TEXT[s.status] || s.status)}">${MARK[s.status] || '?'}</span>
-            <span class="k">${esc(KIND_TEXT[s.kind] || s.kind)}</span> <b>${esc(s.node)}</b> <span class="muted">${esc(s.summary)}</span></summary>
-            ${s.evidence.length ? `<ul>${s.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</details></li>`).join('')}</ol>`;
-  } catch (err) { if (!(err instanceof Locked)) $('#diag-out').innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+  $('#diag-res').innerHTML = '<p class="muted">구간마다 점검하고 있습니다.</p>';
+  try { renderDiag(await api('POST', '/api/diagnose', { domain: name })); VIEWS.diagnose(); }
+  catch (err) { if (!(err instanceof Locked)) $('#diag-res').innerHTML = `<p class="error">${esc(err.message)}</p>`; }
   finally { b.disabled = false; b.textContent = '진단 실행'; }
-});
+}
+function renderDiag(r) {
+  const cause = r.cause ? r.cause.node : null;
+  $('#diag-res').innerHTML = `
+    <div class="verdict ${r.cause ? 'fail' : 'ok'}">${r.cause
+      ? `<b>원인 후보: ${esc(r.cause.node)} (${esc(KIND_TEXT[r.cause.kind] || r.cause.kind)})</b><p>${esc(r.cause.summary)}</p>`
+      : '<b>끊긴 구간을 찾지 못했습니다.</b>'}<p class="muted">${esc(r.secs)}초${r.scoped ? ', 처리 WAS 경로만 점검' : ', 처리 WAS가 지정되지 않아 연결된 전체를 점검(자산의 도메인 탭에서 지정하면 범위가 좁아짐)'}</p></div>
+    <ol class="chain">${r.steps.map((s) => `
+      <li class="${esc(s.status)}${s.node === cause ? ' cause' : ''}">
+        <details${s.status !== 'ok' ? ' open' : ''}><summary><span class="mark" aria-label="${esc(s.status)}">${MARK[s.status] || '?'}</span>
+          <span class="k">${esc(KIND_TEXT[s.kind] || s.kind)}</span> <b>${esc(s.node)}</b> <span class="muted">${esc(s.summary)}</span></summary>
+          ${s.evidence.length ? `<ul>${s.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</details></li>`).join('')}</ol>`;
+}
 
 // ---------- 승인 대기 ----------
 async function updatePendingCount() {
@@ -430,7 +834,7 @@ VIEWS.requests = async () => {
   updatePendingCount();
   $('#req-list').innerHTML = (pending.length ? pending.map((r) => `
     <form class="req card-form" data-id="${esc(r.id)}" autocomplete="off">
-      <h3>요청 #${esc(r.id)} <span class="muted">${esc(fmtTime(r.ts))} · ${esc(r.actor)}</span></h3>
+      <h3>요청 #${esc(r.id)} <span class="muted">${esc(fmtTime(r.ts))}, ${esc(r.actor)}</span></h3>
       <dl class="kv"><dt>대상</dt><dd>${esc(r.targets.join(', '))}</dd><dt>권한</dt><dd>${r.sudo ? '<b>sudo(관리자 권한)</b>' : '일반 계정'}</dd>
         <dt>종류</dt><dd>${esc(r.script_name)}</dd></dl>
       <pre class="script">${esc(r.script_text)}</pre>
@@ -438,37 +842,68 @@ VIEWS.requests = async () => {
       <div class="actions"><button type="submit">승인하고 실행</button><button type="button" class="ghost rej">거절</button></div>
       <p class="note" role="status"></p>
     </form>`).join('') : '<p class="muted">승인을 기다리는 요청이 없습니다.</p>')
-    + (done.length ? `<h3 style="margin:24px 0 8px">최근 처리한 요청</h3><table class="grid"><thead><tr><th>#</th><th>시각</th><th>대상</th><th>상태</th><th>결과</th></tr></thead><tbody>${
+    + (done.length ? `<h3 style="margin-top:12px">최근 처리한 요청</h3><div class="table-wrap"><table class="grid"><thead><tr><th>#</th><th>시각</th><th>대상</th><th>상태</th><th>결과</th></tr></thead><tbody>${
       done.map((r) => `<tr><td>${esc(r.id)}</td><td>${esc(fmtTime(r.ts))}</td><td>${esc(r.targets.join(', '))}</td><td>${esc({ done: '실행됨', rejected: '거절됨' }[r.status] || r.status)}</td>
-        <td class="reason">${r.result ? esc(Object.entries(r.result).map(([h, x]) => `${h}: ${x.ok && x.exit === 0 ? '성공' : '실패'}`).join(', ')) : ''}</td></tr>`).join('')}</tbody></table>` : '');
-  document.querySelectorAll('form.req').forEach((f) => {
-    const note = f.querySelector('.note');
+        <td class="wrap">${r.result ? esc(Object.entries(r.result).map(([h, x]) => `${h}: ${x.ok && x.exit === 0 ? '성공' : '실패'}`).join(', ')) : ''}</td></tr>`).join('')}</tbody></table></div>` : '');
+  $$('form.req').forEach((f) => {
+    const note = $('.note', f);
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const submitBtn = f.querySelector('button[type=submit]');
+      const submitBtn = $('button[type=submit]', f);
       submitBtn.disabled = true;
       note.textContent = '실행 중입니다. 조치는 최대 1분 걸립니다…';
       try {
-        const r = await api('POST', `/api/requests/${f.dataset.id}/approve`, { password: f.querySelector('input').value });
+        const r = await api('POST', `/api/requests/${f.dataset.id}/approve`, { password: $('input', f).value });
         note.textContent = '실행했습니다: ' + Object.entries(r.results).map(([h, x]) => `${h} ${x.ok && x.exit === 0 ? '성공' : '실패'}`).join(', ');
-        f.querySelector('input').value = '';
+        $('input', f).value = '';
         setTimeout(VIEWS.requests, 1500);
       } catch (err) { note.textContent = err.message; submitBtn.disabled = false; }
     });
-    f.querySelector('.rej').addEventListener('click', async () => {
+    $('.rej', f).addEventListener('click', async () => {
       try { await api('POST', `/api/requests/${f.dataset.id}/reject`, {}); VIEWS.requests(); } catch (err) { note.textContent = err.message; }
     });
   });
 };
-
-// ---------- 실행 기록 ----------
-const WHAT_TEXT = { sweep: '5분 점검', run: '스크립트 실행', act: '조치', request: '승인 요청', reject: '거절', hostkey_accept: '호스트 키 승인' };
-VIEWS.audit = async () => {
-  const rows = (await api('GET', '/api/audit')).rows.reverse();
-  $('#audit-table tbody').innerHTML = rows.map((r) => `<tr><td>${esc(fmtTime(r.ts))}</td><td>${esc(r.actor)}</td>
-    <td>${esc(WHAT_TEXT[r.what] || r.what)}</td><td>${esc(r.targets)}</td><td class="reason">${esc(r.summary)}</td></tr>`).join('')
-    || '<tr><td colspan="5" class="muted">기록이 없습니다.</td></tr>';
-};
 setInterval(() => { if (!$('#shell').hidden) updatePendingCount(); }, 30000);
+
+// ---------- 도움말 ----------
+const HELP = `
+<p>svcmon은 서버에 에이전트를 깔지 않고 SSH로 들어가 WEB·WAS·DB가 떠 있는지, 서로 연결되는지 봅니다.
+화면의 단어는 아래 뜻으로만 씁니다.</p>
+<h3>상태 단어</h3>
+<table><thead><tr><th>대상</th><th>단어</th><th>뜻</th></tr></thead><tbody>
+<tr><td rowspan="4">SSH 접속</td><td>접속됨</td><td>SSH로 들어가 점검 스크립트가 돌았다</td></tr>
+<tr><td>접속 안 됨</td><td>네트워크·SSH 실패(사유 표시)</td></tr>
+<tr><td>계정 없음 / 인증 차단 / 호스트 키 변경</td><td>점검하지 못한 이유. 인증 차단은 비밀번호가 틀려 계정 잠금을 막으려고 재시도를 멈춘 상태</td></tr>
+<tr><td>외부 확인</td><td>Windows라 바깥에서 포트·URL만 봤다</td></tr>
+<tr><td rowspan="4">서비스</td><td>완전 정상</td><td>프로세스·포트·헬스 URL을 모두 확인했다</td></tr>
+<tr><td>정상(기본 확인)</td><td>프로세스·포트만 확인했다(헬스 URL이 등록되지 않음)</td></tr>
+<tr><td>경고</td><td>동작은 하지만 징후가 있다(중복 톰캣, 인증서 만료 임박 등)</td></tr>
+<tr><td>장애</td><td>프로세스 없음, 포트 안 열림, 헬스 URL 실패</td></tr>
+<tr><td rowspan="5">연결</td><td>연결 확인</td><td>출발 서버에서 목적지로 TCP 접속이 됐다</td></tr>
+<tr><td>끊김</td><td>접속 실패. 대상 서버의 LISTEN·서버 방화벽을 조회해 이유를 붙인다</td></tr>
+<tr><td>사용 안 함</td><td>접속은 되지만 지금 실제 연결이 없다</td></tr>
+<tr><td>미등록</td><td>실제 연결이 보이지만 자산에 선언되지 않았다</td></tr>
+<tr><td>미확인</td><td>출발지에서 시험하지 못했다(점검 전이거나 출발 서버 접속 불가)</td></tr>
+<tr><td>서버 종합</td><td>완전 정상 / 정상(일부 미확인)</td><td>셋 다 초록이고 서비스가 모두 완전 정상이면 완전 정상, 확인 못 한 항목이 있으면 정상(일부 미확인)</td></tr>
+</tbody></table>
+<h3>점검 종류</h3>
+<ul><li>5분마다 자동: 서버 접속, 프로세스, 포트, 헬스 URL (현황 화면)</li>
+<li>버튼: 연결 점검(연결 지도), 도메인 진단, DB 점검(서버 패널), 자산 정보 수집(자산 화면)</li>
+<li>하루 한 번 자동: 자산 정보 수집(OS·톰캣·자바·웹서버 버전)</li></ul>
+<h3>도메인 진단 읽는 법</h3>
+<p>DNS → WAF → L4 → WEB → WAS → DB 순서로 구간마다 그 구간의 출발 서버에서 점검합니다. 처음 끊긴 곳이 원인 후보입니다.
+"서버 방화벽 차단"이면 대상 서버의 firewalld·iptables에 포트가 없다는 뜻이고, "서버는 정상, 중간 네트워크 장비 의심"이면
+양쪽 서버는 열려 있으니 네트워크 방화벽·ACL을 확인합니다. 도메인에 처리 WAS를 지정하면 그 WAS 경로만 봅니다.</p>
+<h3>계정과 금고</h3>
+<p>계정 비밀번호는 마스터 비밀번호로 암호화한 금고(data/vault.enc)에만 들어갑니다. 다른 사람에게 넘길 때는 금고 파일을 함께 주고,
+받는 사람이 계정 화면에서 마스터 비밀번호를 바꿉니다(data/local.key는 넘기지 않음).</p>
+<h3>AI로 자산 넣기</h3>
+<p>Claude Code 같은 AI에게 회사 자산 데이터를 <code>{"hosts": [...], "services": [...]}</code> 형식 JSON으로 바꿔
+<code>svcmon assets import 파일.json</code>으로 넣게 합니다. 같은 이름은 고쳐지고, 없던 것은 추가되며, 웹에서 적은 메모는 지워지지 않습니다.
+<code>--dry-run</code>으로 먼저 검사할 수 있습니다. 형식은 CLAUDE.md에 있습니다.</p>`;
+$('#help-open').addEventListener('click', () => { $('#help-body').innerHTML = HELP; $('#help-modal').hidden = false; $('#help-close').focus(); });
+$('#help-close').addEventListener('click', () => { $('#help-modal').hidden = true; });
+$('#help-modal').addEventListener('click', (e) => { if (e.target.id === 'help-modal') $('#help-modal').hidden = true; });
 
 boot().catch((err) => { document.body.textContent = `서버에 연결할 수 없습니다: ${err.message}`; });

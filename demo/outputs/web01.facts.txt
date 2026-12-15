@@ -1,0 +1,2 @@
+fact	os	-	Red Hat Enterprise Linux release 8.6 (Ootpa)
+fact	nginx	-	1.20.1

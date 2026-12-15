@@ -411,6 +411,12 @@ def _domains(app, body, q, m):
     return {"domains": out}
 
 
+@route("GET", "/api/diagnose")
+def _diagnose_last(app, body, q, m):
+    x = app.store.latest("diagnose").get(str(q.get("domain", "")))
+    return {"result": x["detail"] if x else None, "ts": x["ts"] if x else None}
+
+
 @route("POST", "/api/diagnose")
 def _diagnose(app, body, q, m):
     from .diagnose import diagnose

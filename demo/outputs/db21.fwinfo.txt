@@ -1,0 +1,5 @@
+listen	0.0.0.0	5432
+fw	firewalld	running
+fwzone	public
+fwallow	public	22/tcp
+fwallow	public	5432/tcp

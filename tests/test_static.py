@@ -27,3 +27,16 @@ def test_app_js_sends_header_and_escapes():
     js = (static_dir() / "app.js").read_text(encoding="utf-8")
     assert "'X-Svcmon': '1'" in js
     assert "innerHTML = `" not in js or "esc(" in js
+
+
+def test_new_ui_contract():
+    from svcmon.paths import static_dir
+    html = (static_dir() / "index.html").read_text(encoding="utf-8")
+    js = (static_dir() / "app.js").read_text(encoding="utf-8")
+    for v in ["status", "assets", "credentials", "links", "diagnose", "requests"]:
+        assert f'id="view-{v}"' in html
+    assert 'id="help-modal"' in html and 'view-audit' not in html
+    for s in ["fingerprint", "dbltap", "완전 정상", "정상(기본 확인)", "/api/assets", "/api/credentials/import",
+              "/api/map", "/api/facts/run", "연결 확인", "사용 안 함", "미등록"]:
+        assert s in js, s
+    assert "/api/audit" not in js and "/api/memo" not in js

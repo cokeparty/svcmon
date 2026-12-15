@@ -1,2 +1,5 @@
 devices:
   - {id: l4-minwon, type: l4, vip: 10.10.0.10:80, members: [web01-nginx, web02-nginx]}
+  - {id: waf-ext, type: waf, address: 10.10.0.5:443, connects_to: [l4-portal]}
+  - {id: l4-portal, type: l4, vip: 10.10.0.20:80, members: [web21-nginx]}
+  - {id: l4-acct, type: l4, vip: 10.10.0.30:80, members: [web31-apache, web32-apache]}

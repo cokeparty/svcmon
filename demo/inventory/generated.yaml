@@ -1,0 +1,465 @@
+# demo/make_demo.py가 만든 파일입니다. 손으로 고치지 말고 스크립트를 고쳐 다시 만드세요.
+{
+ "hosts": [
+  {
+   "name": "web21",
+   "ip": "10.10.5.11",
+   "os": "linux",
+   "group": "포털"
+  },
+  {
+   "name": "was21",
+   "ip": "10.10.5.21",
+   "os": "linux",
+   "group": "포털"
+  },
+  {
+   "name": "was22",
+   "ip": "10.10.5.22",
+   "os": "linux",
+   "group": "포털"
+  },
+  {
+   "name": "db21",
+   "ip": "10.10.6.21",
+   "os": "linux",
+   "group": "포털"
+  },
+  {
+   "name": "db22",
+   "ip": "10.10.6.22",
+   "os": "linux",
+   "group": "포털"
+  },
+  {
+   "name": "web31",
+   "ip": "10.10.7.11",
+   "os": "linux",
+   "group": "회계업무"
+  },
+  {
+   "name": "web32",
+   "ip": "10.10.7.12",
+   "os": "linux",
+   "group": "회계업무"
+  },
+  {
+   "name": "was31",
+   "ip": "10.10.7.21",
+   "os": "linux",
+   "group": "회계업무"
+  },
+  {
+   "name": "was32",
+   "ip": "10.10.7.22",
+   "os": "linux",
+   "group": "회계업무"
+  },
+  {
+   "name": "bat31",
+   "ip": "10.10.7.31",
+   "os": "linux",
+   "group": "회계업무"
+  },
+  {
+   "name": "db31",
+   "ip": "10.10.8.31",
+   "os": "linux",
+   "group": "회계업무"
+  },
+  {
+   "name": "db32",
+   "ip": "10.10.8.32",
+   "os": "linux",
+   "group": "회계업무"
+  },
+  {
+   "name": "web41",
+   "ip": "10.10.9.11",
+   "os": "linux",
+   "group": "교육업무"
+  },
+  {
+   "name": "was41",
+   "ip": "10.10.9.21",
+   "os": "linux",
+   "group": "교육업무"
+  },
+  {
+   "name": "was42",
+   "ip": "10.10.9.22",
+   "os": "linux",
+   "group": "교육업무"
+  },
+  {
+   "name": "was43",
+   "ip": "10.10.9.23",
+   "os": "solaris10",
+   "group": "교육업무"
+  },
+  {
+   "name": "db41",
+   "ip": "10.10.10.41",
+   "os": "linux",
+   "group": "교육업무"
+  },
+  {
+   "name": "web51",
+   "ip": "10.10.11.11",
+   "os": "linux",
+   "group": "통계업무"
+  },
+  {
+   "name": "was51",
+   "ip": "10.10.11.21",
+   "os": "linux",
+   "group": "통계업무"
+  },
+  {
+   "name": "was52",
+   "ip": "10.10.11.22",
+   "os": "linux",
+   "group": "통계업무"
+  },
+  {
+   "name": "db51",
+   "ip": "10.10.12.51",
+   "os": "linux",
+   "group": "통계업무"
+  },
+  {
+   "name": "web12",
+   "ip": "10.10.4.11",
+   "os": "linux",
+   "group": "인사업무"
+  },
+  {
+   "name": "mon01",
+   "ip": "10.10.20.11",
+   "os": "linux",
+   "group": "공통"
+  },
+  {
+   "name": "mail01",
+   "ip": "10.10.20.21",
+   "os": "linux",
+   "group": "공통"
+  },
+  {
+   "name": "file01",
+   "ip": "10.10.20.31",
+   "os": "linux",
+   "group": "공통"
+  },
+  {
+   "name": "sso01",
+   "ip": "10.10.20.41",
+   "os": "linux",
+   "group": "공통"
+  },
+  {
+   "name": "iis01",
+   "ip": "10.10.20.51",
+   "os": "windows",
+   "group": "공통"
+  }
+ ],
+ "services": [
+  {
+   "id": "web21-nginx",
+   "host": "web21",
+   "type": "nginx",
+   "ports": [
+    80
+   ],
+   "purpose": "대표 홈페이지·게시판 프록시",
+   "connects_to": [
+    "was21-main",
+    "was22-board"
+   ]
+  },
+  {
+   "id": "was21-main",
+   "host": "was21",
+   "type": "tomcat",
+   "ports": [
+    8080
+   ],
+   "purpose": "대표 홈페이지 WAS",
+   "connects_to": [
+    "db21-pg"
+   ],
+   "home": "/app/was21-main",
+   "health_url": "http://127.0.0.1:8080/health"
+  },
+  {
+   "id": "was22-board",
+   "host": "was22",
+   "type": "tomcat",
+   "ports": [
+    8080
+   ],
+   "purpose": "게시판 WAS",
+   "connects_to": [
+    "db22-oracle"
+   ],
+   "home": "/app/was22-board",
+   "health_url": "http://127.0.0.1:8080/health"
+  },
+  {
+   "id": "db21-pg",
+   "host": "db21",
+   "type": "postgres",
+   "ports": [
+    5432
+   ],
+   "purpose": "홈페이지 DB"
+  },
+  {
+   "id": "db22-oracle",
+   "host": "db22",
+   "type": "oracle",
+   "ports": [
+    1521
+   ],
+   "purpose": "게시판 DB"
+  },
+  {
+   "id": "web31-apache",
+   "host": "web31",
+   "type": "apache",
+   "ports": [
+    80
+   ],
+   "purpose": "회계 WEB",
+   "connects_to": [
+    "was31-acct",
+    "was32-acct"
+   ]
+  },
+  {
+   "id": "web32-apache",
+   "host": "web32",
+   "type": "apache",
+   "ports": [
+    80
+   ],
+   "purpose": "회계 WEB",
+   "connects_to": [
+    "was31-acct",
+    "was32-acct"
+   ]
+  },
+  {
+   "id": "was31-acct",
+   "host": "was31",
+   "type": "tomcat",
+   "ports": [
+    8080
+   ],
+   "purpose": "회계 업무 WAS",
+   "connects_to": [
+    "db31-oracle"
+   ],
+   "home": "/app/was31-acct",
+   "health_url": "http://127.0.0.1:8080/health"
+  },
+  {
+   "id": "was32-acct",
+   "host": "was32",
+   "type": "tomcat",
+   "ports": [
+    8080
+   ],
+   "purpose": "회계 업무 WAS",
+   "connects_to": [
+    "db31-oracle"
+   ],
+   "home": "/app/was32-acct",
+   "health_url": "http://127.0.0.1:8080/health"
+  },
+  {
+   "id": "bat31-settle",
+   "host": "bat31",
+   "type": "python",
+   "ports": [
+    8001
+   ],
+   "purpose": "정산 배치 API",
+   "connects_to": [
+    "db31-oracle"
+   ],
+   "match": "gunicorn bat31-settle"
+  },
+  {
+   "id": "db31-oracle",
+   "host": "db31",
+   "type": "oracle",
+   "ports": [
+    1521
+   ],
+   "purpose": "회계 DB"
+  },
+  {
+   "id": "db32-oracle",
+   "host": "db32",
+   "type": "oracle",
+   "ports": [
+    1521
+   ],
+   "purpose": "회계 DB 대기"
+  },
+  {
+   "id": "web41-nginx",
+   "host": "web41",
+   "type": "nginx",
+   "ports": [
+    80
+   ],
+   "purpose": "교육 포털 WEB",
+   "connects_to": [
+    "was41-edu",
+    "was42-edu"
+   ]
+  },
+  {
+   "id": "was41-edu",
+   "host": "was41",
+   "type": "tomcat",
+   "ports": [
+    8080
+   ],
+   "purpose": "교육 포털 WAS",
+   "connects_to": [
+    "db41-pg"
+   ],
+   "home": "/app/was41-edu"
+  },
+  {
+   "id": "was42-edu",
+   "host": "was42",
+   "type": "tomcat",
+   "ports": [
+    8080
+   ],
+   "purpose": "교육 포털 WAS",
+   "connects_to": [
+    "db41-pg"
+   ],
+   "home": "/app/was42-edu"
+  },
+  {
+   "id": "was43-lms",
+   "host": "was43",
+   "type": "tomcat",
+   "ports": [
+    8180
+   ],
+   "purpose": "학습관리 WAS(구형)",
+   "connects_to": [
+    "db41-pg"
+   ],
+   "home": "/app/was43-lms"
+  },
+  {
+   "id": "db41-pg",
+   "host": "db41",
+   "type": "postgres",
+   "ports": [
+    5432
+   ],
+   "purpose": "교육 DB"
+  },
+  {
+   "id": "web51-nginx",
+   "host": "web51",
+   "type": "nginx",
+   "ports": [
+    80
+   ],
+   "purpose": "통계 WEB",
+   "connects_to": [
+    "was51-stat"
+   ]
+  },
+  {
+   "id": "was51-stat",
+   "host": "was51",
+   "type": "tomcat",
+   "ports": [
+    8080
+   ],
+   "purpose": "통계 WAS",
+   "connects_to": [
+    "db51-tibero"
+   ],
+   "home": "/app/was51-stat",
+   "health_url": "http://127.0.0.1:8080/health"
+  },
+  {
+   "id": "was52-report",
+   "host": "was52",
+   "type": "tomcat",
+   "ports": [
+    8080
+   ],
+   "purpose": "보고서 WAS",
+   "connects_to": [
+    "db51-tibero"
+   ],
+   "home": "/app/was52-report",
+   "health_url": "http://127.0.0.1:8080/health"
+  },
+  {
+   "id": "db51-tibero",
+   "host": "db51",
+   "type": "tibero",
+   "ports": [
+    8629
+   ],
+   "purpose": "통계 DB"
+  },
+  {
+   "id": "web12-apache",
+   "host": "web12",
+   "type": "apache",
+   "ports": [
+    80
+   ],
+   "purpose": "인사 WEB",
+   "connects_to": [
+    "was11-hr"
+   ]
+  },
+  {
+   "id": "mon01-api",
+   "host": "mon01",
+   "type": "python",
+   "ports": [
+    9000
+   ],
+   "purpose": "모니터링 수집 API",
+   "match": "gunicorn mon01-api"
+  },
+  {
+   "id": "sso01-auth",
+   "host": "sso01",
+   "type": "tomcat",
+   "ports": [
+    8443
+   ],
+   "purpose": "통합 인증",
+   "home": "/app/sso01-auth",
+   "health_url": "http://127.0.0.1:8443/health"
+  },
+  {
+   "id": "iis01-web",
+   "host": "iis01",
+   "type": "iis",
+   "ports": [
+    80
+   ],
+   "purpose": "구 전자결재(IIS)"
+  }
+ ]
+}
