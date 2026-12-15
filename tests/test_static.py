@@ -37,6 +37,6 @@ def test_new_ui_contract():
         assert f'id="view-{v}"' in html
     assert 'id="help-modal"' in html and 'view-audit' not in html
     for s in ["fingerprint", "dbltap", "완전 정상", "정상(기본 확인)", "/api/assets", "/api/credentials/import",
-              "/api/map", "/api/facts/run", "연결 확인", "사용 안 함", "미등록"]:
+              "/api/map", "/api/facts/run", "/api/review", "/api/review/ignore", "연결 확인", "사용 안 함", "미등록"]:
         assert s in js, s
     assert "/api/audit" not in js and "/api/memo" not in js

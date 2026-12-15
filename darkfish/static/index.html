@@ -26,6 +26,7 @@
     <nav class="tabs" aria-label="화면">
       <a href="#/status" data-view="status">현황</a>
       <a href="#/assets" data-view="assets">자산</a>
+      <a href="#/review" data-view="review">발견<span id="review-count" class="count soft" hidden></span></a>
       <a href="#/credentials" data-view="credentials">계정</a>
       <a href="#/links" data-view="links">연결 지도</a>
       <a href="#/diagnose" data-view="diagnose">도메인</a>
@@ -81,6 +82,18 @@
         <span class="note" id="a-msg" role="status"></span>
       </div>
       <div class="table-wrap"><table class="grid" id="a-table"><thead></thead><tbody></tbody></table></div>
+    </section>
+
+    <section id="view-review" class="view" hidden>
+      <div class="view-head">
+        <div><h2>발견</h2><p class="sub">실제 서버와 자산이 다른 곳입니다. 확인하고 자산에 넣거나 무시하세요.</p></div>
+        <div class="actions">
+          <button class="ghost" id="review-links">연결 점검 실행</button>
+          <button id="review-disc">서버 탐색 실행</button>
+        </div>
+      </div>
+      <p class="note" id="review-msg" role="status"></p>
+      <div id="review-body"></div>
     </section>
 
     <section id="view-credentials" class="view" hidden>

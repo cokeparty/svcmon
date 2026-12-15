@@ -151,6 +151,7 @@ class App:
         self.need_unlocked()
         with self.check_lock:
             self.last_links = run_links(self.inv, self.executor, self.store, self.checks_dir, self.probe_mod)
+        self.store.put_result("links_suggest", "last", "ok", {"suggestions": self.last_links["suggestions"]})
         return self.last_links
 
     def run_facts_now(self) -> dict:
@@ -306,7 +307,8 @@ def _links(app, body, q, m):
     edges = [{**v["detail"], "ts": v["ts"]} for v in rows.values()
              if v["detail"].get("dst") in nodes and (v["detail"].get("src") in nodes or v["detail"].get("src", "").startswith("host:"))]
     ts = max([e["ts"] for e in edges], default=None)
-    return {"ts": ts, "edges": edges, "suggestions": (app.last_links or {}).get("suggestions", [])}
+    sug = app.store.latest("links_suggest").get("last")
+    return {"ts": ts, "edges": edges, "suggestions": sug["detail"]["suggestions"] if sug else []}
 
 
 @route("POST", "/api/links/run")
@@ -394,7 +396,72 @@ def _discover(app, body, q, m):
     drafts = discover(app.inv, app.executor, app.checks_dir, hosts, pfiles=bool(body.get("pfiles")))
     new = unregistered(app.inv, drafts)
     write_drafts(app.drafts_dir / "discovered.json", new)
+    app.store.put_result("discover", "last", "ok", {"drafts": drafts})
     return {"drafts": drafts, "unregistered": new}
+
+
+# ---------- 발견: 실제와 자산이 다른 곳 ----------
+def _ignored(app) -> set[str]:
+    return set(json.loads(app.store.meta_get("review_ignore") or "[]"))
+
+
+@route("GET", "/api/review")
+def _review(app, body, q, m):
+    """서버에 떠 있는데 자산에 없는 서비스, 보이는데 선언되지 않은 연결. 자산에 넣거나 무시하면 빠진다."""
+    from .discover import unregistered
+    inv = app.inv
+    out = {"services": [], "connections": [], "unknown_targets": [], "count": 0}
+    if inv is None:
+        return out
+    ign = _ignored(app)
+    d = app.store.latest("discover").get("last")
+    if d:
+        for s in unregistered(inv, d["detail"].get("drafts", [])):
+            key = f"svc:{s['host']}:{s['type']}:{s.get('home') or ''}"
+            if key not in ign and s["host"] in inv.hosts:
+                out["services"].append({**s, "key": key, "ts": d["ts"]})
+    seen = set()
+
+    def add(src, dst, why):
+        if dst not in inv.services and dst not in inv.devices:
+            return
+        if src.startswith("host:"):
+            on = inv.services_on(src[5:]) if src[5:] in inv.hosts else []
+            if not on or any(dst in s.connects_to for s in on):
+                return
+            cands = [s.id for s in on if s.id != dst]
+        else:
+            if src not in inv.services or dst in inv.next_nodes(src) or src == dst:
+                return
+            cands = [src]
+        key = f"conn:{src}>{dst}"
+        if key in ign or (src, dst) in seen or not cands:
+            return
+        seen.add((src, dst))
+        out["connections"].append({"src": src, "dst": dst, "why": why, "candidates": cands, "key": key})
+
+    for x in (v["detail"] for v in app.store.latest("edge").values()):
+        if not x.get("declared") and x.get("observed"):
+            add(x.get("src", ""), x.get("dst", ""), "실제 연결이 보임")
+    sug = app.store.latest("links_suggest").get("last")
+    for s in (sug["detail"]["suggestions"] if sug else []):
+        if s.get("unknown"):
+            out["unknown_targets"].append({"src": s["src"], "target": s["target"], "from_file": s["from_file"]})
+        else:
+            add(s["src"], s["target"], f"설정 파일 {s['from_file']}")
+    out["count"] = len(out["services"]) + len(out["connections"])
+    return out
+
+
+@route("POST", "/api/review/ignore")
+def _review_ignore(app, body, q, m):
+    app.need_vault()
+    key = str(body.get("key", ""))
+    if not key.startswith(("svc:", "conn:")):
+        raise ApiError(400, "무시할 항목이 아닙니다")
+    ign = _ignored(app) | {key}
+    app.store.meta_set("review_ignore", json.dumps(sorted(ign), ensure_ascii=False))
+    return {"ok": True}
 
 
 @route("GET", "/api/domains")

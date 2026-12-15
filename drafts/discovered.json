@@ -1,0 +1,13 @@
+{
+  "services": [
+    {
+      "id": "was31-tomcat-2",
+      "host": "was31",
+      "type": "tomcat",
+      "home": "/app/was31-batch",
+      "ports": [
+        8180
+      ]
+    }
+  ]
+}

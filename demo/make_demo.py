@@ -115,6 +115,13 @@ def main():
         if tcp:
             write(f"{name}.tcpprobe.txt", tcp)
         write(f"{name}.facts.txt", [f"fact\t{k}\t{t}\t{v}" for k, t, v in facts])
+    # 발견 화면 데모: was31에 자산에 없는 톰캣 하나, 자산에 없는 연결(was31 → db51) 하나
+    with (OUT / "was31.collect.txt").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("proc\t2900\t1\ttomcat\t3-00:00:00\tS\t/usr/lib/jvm/jre/bin/java -Dcatalina.base=/app/was31-batch "
+                "-Dcatalina.home=/app/apache-tomcat org.apache.catalina.startup.Bootstrap start\nlisten\t*\t8180\n")
+    with (OUT / "was31.conns.txt").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("conn\t10.10.7.21\t45001\t10.10.12.51\t8629\n")
+    write("was31.owners.txt", ["owner\t8080\t1000", "owner\t8180\t2900"])
     for name, fs in EXTRA_FACTS.items():
         write(f"{name}.facts.txt", [f"fact\t{k}\t{t}\t{v}" for k, t, v in fs])
     for name, text in FWINFO.items():

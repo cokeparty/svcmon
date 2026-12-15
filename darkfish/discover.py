@@ -78,6 +78,7 @@ def unregistered(inv: Inventory, discovered: list[dict]) -> list[dict]:
     out = []
     for d in discovered:
         svcs = [s for s in inv.services_on(d["host"]) if s.type == d["type"]]
-        if not any(d.get("home") is None or (s.home or "").rstrip("/") == d["home"] for s in svcs):
+        # 경로는 양쪽에 다 있을 때만 비교한다(톰캣은 home 필수라 인스턴스별로 구분됨)
+        if not any(d.get("home") is None or s.home is None or s.home.rstrip("/") == d["home"] for s in svcs):
             out.append(d)
     return out

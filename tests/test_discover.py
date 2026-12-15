@@ -39,3 +39,9 @@ def test_unregistered():
 def test_writes_drafts_as_import_json(tmp_path):
     write_drafts(tmp_path / "d" / "discovered.json", [{"id": "x", "host": "was01", "type": "tomcat"}])
     assert json.loads((tmp_path / "d" / "discovered.json").read_text(encoding="utf-8"))["services"][0]["id"] == "x"
+
+
+def test_unregistered_ignores_path_when_asset_has_none():
+    # 자산의 postgres에 경로(home)가 없으면 데이터 경로가 달라도 같은 서비스로 본다
+    d = unregistered(INV, [{"host": "db01", "type": "tibero", "home": "/tibero/data", "ports": [8629]}])
+    assert d == []

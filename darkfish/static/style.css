@@ -314,3 +314,13 @@ pre.script { background: var(--raised); border: 1px solid var(--line-soft); padd
 /* 자산 표: 문제 있는 서버 줄 */
 .grid tbody tr.fail { background: rgba(255, 94, 75, .07); box-shadow: inset 3px 0 0 var(--fail); }
 .grid tbody tr.warn { box-shadow: inset 3px 0 0 var(--warn); }
+
+/* 발견 */
+.count.soft { background: var(--warn); color: #1a1405; }
+.rv { margin-bottom: 30px; }
+.rv h3 { display: flex; gap: 10px; align-items: baseline; }
+.rv h3 .n { font-family: var(--tech); color: var(--warn); font-size: 20px; }
+.rv .sub { margin: 2px 0 10px; }
+.grid td.acts { text-align: right; }
+.grid td.acts button { padding: 3px 12px; font-size: 13px; margin-left: 6px; }
+ul.plain { margin: 0; padding-left: 18px; display: grid; gap: 4px; }

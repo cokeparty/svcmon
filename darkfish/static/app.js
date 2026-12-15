@@ -180,6 +180,7 @@ function renderTop() {
 }
 async function updateTop() {
   updatePendingCount();
+  updateReviewCount();
   try { S.status = await api('GET', '/api/status'); renderTop(); } catch (err) { /* 잠금 등은 무시 */ }
 }
 
@@ -507,10 +508,10 @@ async function openEditByKey(kind, key) {
   openEdit(kind, doc || null);
 }
 const getPath = (d, p) => p.split('.').reduce((o, k) => (o ? o[k] : undefined), d);
-function inputFor([f, label, type, opt], doc) {
+function inputFor([f, label, type, opt], doc, editing = !!doc) {
   const v = doc ? getPath(doc, f) : undefined;
   const id = `e-${f.replace('.', '-')}`;
-  const ro = doc && f === KEY[editKind] ? ' readonly title="이름은 바꿀 수 없습니다(다른 자산이 이 이름을 참조함). 지우고 새로 추가하세요."' : '';
+  const ro = editing && f === KEY[editKind] ? ' readonly title="이름은 바꿀 수 없습니다(다른 자산이 이 이름을 참조함). 지우고 새로 추가하세요."' : '';
   const req = opt === 'req' ? ' required' : '';
   if (type === 'bool') return `<label class="check"><input type="checkbox" id="${id}"${v ? ' checked' : ''}> ${esc(label)}</label>`;
   if (type === 'select') return `<label>${esc(label)}<select id="${id}">${opt.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
@@ -523,12 +524,12 @@ function inputFor([f, label, type, opt], doc) {
   return `<label>${esc(label)}<input id="${id}" value="${esc(Array.isArray(v) ? v.join(', ') : v ?? '')}"${listAttr}${req}${ro} autocomplete="off">${dlHtml}</label>`;
 }
 let editKind = 'hosts';
-function openEdit(kind, doc) {
+function openEdit(kind, doc, prefill = null) {  // prefill: 발견 화면에서 새 항목을 미리 채울 때
   editKind = kind;
   const name = { hosts: '서버', services: '서비스', devices: '장비', domains: '도메인' }[kind];
   openDrawer(`<h3 class="title">${doc ? `${esc(doc[KEY[kind]])} 고치기` : `${name} 추가`}</h3>
     <p class="muted" style="margin:4px 0 0">빈 칸은 저장하면 지워집니다. 저장 전에 전체 자산과 맞는지 검사합니다.</p>
-    <form class="edit-form sect" id="edit-form" autocomplete="off">${FIELDS[kind].map((f) => inputFor(f, doc)).join('')}
+    <form class="edit-form sect" id="edit-form" autocomplete="off">${FIELDS[kind].map((f) => inputFor(f, doc || prefill, !!doc)).join('')}
       <div class="btns"><button class="primary">저장</button>${doc ? '<button type="button" class="danger" id="e-del">지우기</button>' : ''}</div>
       <div class="error" id="e-err" role="alert"></div></form>`);
   $('#edit-form').addEventListener('submit', async (e) => {
@@ -839,6 +840,74 @@ function renderDiag(r) {
           <span class="k">${esc(KIND_TEXT[s.kind] || s.kind)}</span> <b>${esc(s.node)}</b> <span class="muted">${esc(s.summary)}</span></summary>
           ${s.evidence.length ? `<ul>${s.evidence.map((x) => x.startsWith('확인 명령: ') ? `<li>확인 명령: <code class="fwcmd">${esc(x.slice(7))}</code></li>` : `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</details></li>`).join('')}</ol>`;
 }
+
+// ---------- 발견: 실제와 자산이 다른 곳 ----------
+async function updateReviewCount() {
+  try {
+    const n = (await api('GET', '/api/review')).count;
+    $('#review-count').hidden = !n;
+    $('#review-count').textContent = n;
+  } catch (err) { /* 잠금 등은 무시 */ }
+}
+VIEWS.review = async () => {
+  const [r, a] = await Promise.all([api('GET', '/api/review'), api('GET', '/api/assets')]);
+  S.assets = a;
+  $('#review-count').hidden = !r.count;
+  $('#review-count').textContent = r.count;
+  const svcRows = r.services.map((s, i) => `<tr><td><b>${esc(s.host)}</b></td><td>${esc(s.type)}</td><td class="mono">${esc(s.home || '-')}</td>
+    <td class="mono">${esc((s.ports || []).join(', ') || '-')}</td><td class="muted">${esc(fmtShort(s.ts))}</td>
+    <td class="acts"><button class="primary rv-add" data-i="${i}">자산에 추가</button><button class="ghost rv-ign" data-key="${esc(s.key)}">무시</button></td></tr>`).join('');
+  const connRows = r.connections.map((c, i) => `<tr><td><b>${esc(c.src.replace('host:', ''))}</b>${c.src.startsWith('host:') ? ' <span class="muted">(서버)</span>' : ''}</td>
+    <td>→ <b>${esc(c.dst)}</b></td><td class="wrap">${esc(c.why)}</td>
+    <td>${c.candidates.length > 1 ? `<select class="rv-src" data-i="${i}" aria-label="출발 서비스">${c.candidates.map((x) => `<option>${esc(x)}</option>`).join('')}</select>` : esc(c.candidates[0])}</td>
+    <td class="acts"><button class="primary rv-conn" data-i="${i}">연결 추가</button><button class="ghost rv-ign" data-key="${esc(c.key)}">무시</button></td></tr>`).join('');
+  $('#review-body').innerHTML = `
+    <section class="rv"><h3>자산에 없는 서비스 <span class="n">${r.services.length || ''}</span></h3>
+      <p class="sub">서버 탐색으로 찾은, 실제로 떠 있지만 자산에 없는 미들웨어입니다. 추가하면 5분 점검과 지도에 들어갑니다.</p>
+      ${svcRows ? `<div class="table-wrap"><table class="grid"><thead><tr><th>서버</th><th>종류</th><th>경로</th><th>포트</th><th>찾은 시각</th><th></th></tr></thead><tbody>${svcRows}</tbody></table></div>`
+        : '<p class="empty">없습니다. 새로 깐 미들웨어를 찾으려면 "서버 탐색 실행"을 누르세요.</p>'}</section>
+    <section class="rv"><h3>자산에 없는 연결 <span class="n">${r.connections.length || ''}</span></h3>
+      <p class="sub">실제 연결이 보이거나 설정 파일에 적혀 있는데 자산의 "연결 대상"에 없는 것입니다. 추가하면 연결 점검과 도메인 진단에 쓰입니다.</p>
+      ${connRows ? `<div class="table-wrap"><table class="grid"><thead><tr><th>출발</th><th>목적지</th><th>근거</th><th>출발 서비스</th><th></th></tr></thead><tbody>${connRows}</tbody></table></div>`
+        : '<p class="empty">없습니다. "연결 점검 실행"을 누르면 실제 연결과 설정 파일을 다시 봅니다.</p>'}</section>
+    ${r.unknown_targets.length ? `<section class="rv"><h3>자산에 없는 대상</h3><p class="sub">설정 파일이 가리키는데 자산 어디에도 없는 주소입니다. 서버째 자산에 없는 경우가 많습니다.</p>
+      <ul class="plain">${r.unknown_targets.map((u) => `<li><b>${esc(u.src)}</b> → <span class="mono">${esc(u.target)}</span> <span class="muted">${esc(u.from_file)}</span></li>`).join('')}</ul></section>` : ''}`;
+  $$('#review-body .rv-add').forEach((b) => b.addEventListener('click', async () => {
+    const s = r.services[b.dataset.i];
+    if (!credNames.length) { try { credNames = (await api('GET', '/api/credentials')).items.map((x) => x.name); } catch (err) { /* 잠금 */ } }
+    openEdit('services', null, { id: s.id, host: s.host, type: s.type, home: s.home, ports: s.ports });
+  }));
+  $$('#review-body .rv-conn').forEach((b) => b.addEventListener('click', async () => {
+    const c = r.connections[b.dataset.i];
+    const sel = $(`#review-body .rv-src[data-i="${b.dataset.i}"]`);
+    const src = sel ? sel.value : c.candidates[0];
+    const doc = S.assets.services.find((x) => x.id === src) || {};
+    b.disabled = true;
+    try {
+      await api('POST', '/api/assets', { services: [{ id: src, connects_to: [...(doc.connects_to || []), c.dst] }] });
+      S.map = null;
+      $('#review-msg').textContent = `${src} → ${c.dst} 연결을 자산에 넣었습니다.`;
+      VIEWS.review();
+    } catch (err) { $('#review-msg').textContent = err.message; b.disabled = false; }
+  }));
+  $$('#review-body .rv-ign').forEach((b) => b.addEventListener('click', async () => {
+    try { await api('POST', '/api/review/ignore', { key: b.dataset.key }); VIEWS.review(); } catch (err) { fail(err); }
+  }));
+};
+$('#review-disc').addEventListener('click', async (e) => {
+  const b = e.target;
+  b.disabled = true; $('#review-msg').textContent = '서버마다 떠 있는 미들웨어를 찾고 있습니다…';
+  try { const r = await api('POST', '/api/discover', {}); $('#review-msg').textContent = `서비스 ${r.drafts.length}개를 찾았습니다.`; VIEWS.review(); }
+  catch (err) { $('#review-msg').textContent = err.message; }
+  finally { b.disabled = false; }
+});
+$('#review-links').addEventListener('click', async (e) => {
+  const b = e.target;
+  b.disabled = true; $('#review-msg').textContent = '연결을 점검하고 있습니다…';
+  try { await api('POST', '/api/links/run', {}); S.map = null; $('#review-msg').textContent = '연결 점검을 마쳤습니다.'; VIEWS.review(); }
+  catch (err) { $('#review-msg').textContent = err.message; }
+  finally { b.disabled = false; }
+});
 
 // ---------- 승인 대기 ----------
 async function updatePendingCount() {

@@ -305,3 +305,54 @@ def test_last_diagnose_result(unlocked_app):
     unlocked_app.store.put_result("diagnose", "minwon.example.go.kr", "ok", {"steps": [], "cause": None})
     r = handle(unlocked_app, "GET", "/api/diagnose?domain=minwon.example.go.kr", H, b"")[1]
     assert r["result"] == {"steps": [], "cause": None} and r["ts"]
+
+
+def test_review_lists_unregistered_and_undeclared_then_hides_added(unlocked_app):
+    from fakes import rec
+    st = unlocked_app.store
+    st.put_result("discover", "last", "ok", {"drafts": [
+        {"id": "was01-tomcat-2", "host": "was01", "type": "tomcat", "home": "/app/tomcat_new", "ports": [8180]},
+        {"id": "was01-tomcat", "host": "was01", "type": "tomcat", "home": "/app/tomcat_portal", "ports": [8080]}]})
+    st.put_result("edge", "host:web01>db01-tibero", "undeclared", {"src": "host:web01", "dst": "db01-tibero", "declared": False,
+                  "observed": True, "probe": "skipped", "state": "undeclared", "reason": "자산에 없는 연결", "fw": None})
+    st.put_result("links_suggest", "last", "ok", {"suggestions": [
+        {"src": "web02-nginx", "target": "db01-tibero", "from_file": "/etc/nginx/nginx.conf"},
+        {"src": "web02-nginx", "target": "10.9.9.9:80", "from_file": "/etc/nginx/nginx.conf", "unknown": True}]})
+    r = handle(unlocked_app, "GET", "/api/review", H, b"")[1]
+    assert [s["home"] for s in r["services"]] == ["/app/tomcat_new"]
+    conns = {(c["src"], c["dst"]) for c in r["connections"]}
+    assert ("host:web01", "db01-tibero") in conns and ("web02-nginx", "db01-tibero") in conns
+    web01 = next(c for c in r["connections"] if c["src"] == "host:web01")
+    assert web01["candidates"] == ["web01-nginx"] and web01["why"] == "실제 연결이 보임"
+    assert r["unknown_targets"] == [{"src": "web02-nginx", "target": "10.9.9.9:80", "from_file": "/etc/nginx/nginx.conf"}]
+    assert r["count"] == 3
+    # 연결을 자산에 넣으면 목록에서 빠진다
+    handle(unlocked_app, "POST", "/api/assets", H, j({"services": [{"id": "web01-nginx", "connects_to": ["was01-portal", "db01-tibero"]}]}))
+    r = handle(unlocked_app, "GET", "/api/review", H, b"")[1]
+    assert ("host:web01", "db01-tibero") not in {(c["src"], c["dst"]) for c in r["connections"]}
+
+
+def test_review_ignore(unlocked_app):
+    unlocked_app.store.put_result("discover", "last", "ok", {"drafts": [
+        {"id": "was01-tomcat-2", "host": "was01", "type": "tomcat", "home": "/app/tomcat_new", "ports": [8180]}]})
+    r = handle(unlocked_app, "GET", "/api/review", H, b"")[1]
+    key = r["services"][0]["key"]
+    assert handle(unlocked_app, "POST", "/api/review/ignore", H, j({"key": key}))[0] == 200
+    assert handle(unlocked_app, "GET", "/api/review", H, b"")[1]["services"] == []
+
+
+def test_discover_and_links_results_are_kept(unlocked_app):
+    from fakes import rec
+    unlocked_app.executor = FakeExecutor(ALL_OK, by_script={("was01", "owners"): rec(("owner", 8080, 2101))})
+    handle(unlocked_app, "POST", "/api/discover", H, j({"hosts": ["was01"]}))
+    assert unlocked_app.store.latest("discover")["last"]["detail"]["drafts"]
+    handle(unlocked_app, "POST", "/api/links/run", H, b"{}")
+    assert "suggestions" in unlocked_app.store.latest("links_suggest")["last"]["detail"]
+
+
+def test_demo_review_finds_extra_tomcat_and_connection(demo_app):
+    handle(demo_app, "POST", "/api/discover", H, j({"hosts": ["was31"]}))
+    handle(demo_app, "POST", "/api/links/run", H, b"{}")
+    r = handle(demo_app, "GET", "/api/review", H, b"")[1]
+    assert [s["home"] for s in r["services"]] == ["/app/was31-batch"] and r["services"][0]["ports"] == [8180]
+    assert {(c["src"], c["dst"]) for c in r["connections"]} >= {("host:was31", "db51-tibero")}

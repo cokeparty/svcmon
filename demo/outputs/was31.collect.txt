@@ -2,3 +2,5 @@ proc	1000	1	tomcat	20-03:10:00	S	/usr/lib/jvm/jre/bin/java -Dcatalina.base=/app/
 health	http://127.0.0.1:8080/health	200
 listen	*	8080
 addr	10.10.7.21
+proc	2900	1	tomcat	3-00:00:00	S	/usr/lib/jvm/jre/bin/java -Dcatalina.base=/app/was31-batch -Dcatalina.home=/app/apache-tomcat org.apache.catalina.startup.Bootstrap start
+listen	*	8180
