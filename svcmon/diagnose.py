@@ -130,6 +130,7 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
             return e
 
     steps: list[Step] = []
+    pending_fw: list[tuple[int, str, str, str]] = []  # (단계 번호, 목적지, 시험 결과, 원래 사유)
     # ---- DNS ----
     ips = res(("dns",))
     if ips is SKIP:
@@ -189,6 +190,7 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
                     if status != "fail":
                         status, summary = "fail", f"{n} → {dst} 구간 {reason}"
                     ev.append(f"→ {dst}: {reason}")
+                    pending_fw.append((len(steps), dst, pr, reason))
                 else:
                     ev.append(f"→ {dst}: 접속 성공")
         if kind == "was":
@@ -215,11 +217,35 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
                 status, summary = "fail", f"DB 로그인 실패: {db.error}"
         steps.append(Step(n, kind, status, summary, ev))
 
+    _attach_fw(inv, executor, checks_dir, steps, pending_fw, max(5.0, deadline - (time.monotonic() - t0)))
     cause = pick_cause(steps)
     result = {"domain": domain, "steps": [asdict(s) for s in steps], "cause": asdict(cause) if cause else None,
               "secs": round(time.monotonic() - t0, 2)}
     store.put_result("diagnose", domain, "fail" if cause else "ok", result)
     return result
+
+
+def _attach_fw(inv: Inventory, executor, checks_dir: Path, steps: list[Step], pending, timeout: float) -> None:
+    """끊긴 구간의 목적지 서버에서 LISTEN·서버 방화벽을 조회해 사유를 구체적으로 바꾼다."""
+    from .firewall import explain_many
+    from .links import SHORT
+    pending = [x for x in pending if x[1] in inv.services]
+    targets = sorted({(inv.services[d].host, p) for _, d, _, _ in pending for p in inv.services[d].ports})
+    if not targets:
+        return
+    fws = explain_many(inv, executor, checks_dir, targets, timeout=timeout)
+    for idx, dst, pr, reason in pending:
+        svc = inv.services[dst]
+        cands = [fws[(svc.host, p)] for p in svc.ports if (svc.host, p) in fws]
+        if not cands:
+            continue
+        fw = next((f for f in cands if f["verdict"] != "fw_open"), cands[0])
+        s = steps[idx]
+        new = f"{SHORT.get(pr, pr)} — {fw['text']}"
+        s.evidence = [f"→ {dst}: {new}" if e == f"→ {dst}: {reason}" else e for e in s.evidence]
+        s.evidence += ([f"확인 명령: {fw['check_cmd']}"] if fw["check_cmd"] else []) + [f"규칙: {x}" for x in fw["evidence"][:5]]
+        if s.summary.endswith(f"→ {dst} 구간 {reason}"):
+            s.summary = s.summary[: -len(reason)] + new
 
 
 def _addr_ports(inv: Inventory, node_id: str) -> list[tuple[str, int]]:

@@ -11,6 +11,7 @@ from .model import Device, Inventory
 from .parse import Collect, parse_records
 from .scripts import load_script, render
 
+SHORT = {"timeout": "타임아웃", "refused": "접속 거부", "error": "접속 시험 오류"}
 REASONS = {
     "timeout": "타임아웃: 방화벽·네트워크 의심",
     "refused": "접속 거부: 대상 서비스 미기동",
@@ -31,6 +32,7 @@ class Edge:
     probe: str
     state: str
     reason: str
+    fw: dict | None = None  # 끊긴 연결의 대상 서버 쪽 설명(LISTEN·서버 방화벽)
 
 
 def declared_edges(inv: Inventory) -> list[tuple[str, str]]:
@@ -134,6 +136,23 @@ def _conf_files(svc) -> tuple[str, ...]:
     return DEFAULT_CONF.get(svc.type, ())
 
 
+def attach_fw(inv: Inventory, executor, checks_dir: Path, edges: list[Edge], timeout: float | None = None) -> None:
+    """끊긴 연결마다 대상 서버의 LISTEN·서버 방화벽을 조회해 사유를 구체적으로 바꾼다."""
+    from .firewall import explain_many
+    broken = [e for e in edges if e.state == "broken" and e.dst in inv.services]
+    targets = sorted({(inv.services[e.dst].host, p) for e in broken for p in inv.services[e.dst].ports})
+    if not targets:
+        return
+    fws = explain_many(inv, executor, checks_dir, targets, timeout=timeout)
+    for e in broken:
+        svc = inv.services[e.dst]
+        cands = [fws[(svc.host, p)] for p in svc.ports if (svc.host, p) in fws]
+        if not cands:
+            continue
+        e.fw = next((f for f in cands if f["verdict"] != "fw_open"), cands[0])
+        e.reason = f"{SHORT.get(e.probe, e.probe)} — {e.fw['text']}"
+
+
 def run_links(inv: Inventory, executor, store, checks_dir: Path, probe_mod=probe) -> dict:
     ts = time.time()
     ssh_hosts = [h.name for h in inv.hosts.values() if h.os != "windows"]
@@ -180,6 +199,8 @@ def run_links(inv: Inventory, executor, store, checks_dir: Path, probe_mod=probe
     for src, dst in sorted(observed - declared_set):
         state, reason = classify(False, True, "skipped")
         edges.append(Edge(src, dst, False, True, "skipped", state, reason))
+
+    attach_fw(inv, executor, checks_dir, edges)
 
     # 3) 설정 파일에서 연결 제안 (파일 내용은 저장하지 않는다: DB 비밀번호가 들어 있을 수 있음)
     suggestions = []

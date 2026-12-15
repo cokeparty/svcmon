@@ -22,9 +22,9 @@ def posix(p) -> str:
     return str(p).replace("\\", "/")
 
 
-def run_script_with_fakes(script: str, fixdir, fakes: dict[str, str], env: dict | None = None) -> str:
+def run_script_with_fakes(script: str, fixdir, fakes: dict[str, str], env: dict | None = None, extra: str = "") -> str:
     defs = "; ".join(f"{fn}() {{ cat '{posix(fixdir / f)}'; }}" for fn, f in fakes.items())
-    cmd = f". '{posix(ROOT / script)}'; " + (f"{defs}; " if defs else "") + "main"
+    cmd = f". '{posix(ROOT / script)}'; " + (f"{defs}; " if defs else "") + (f"{extra}; " if extra else "") + "main"
     out = subprocess.run([BASH, "-c", cmd], capture_output=True, env={**os.environ, "SVCMON_NO_MAIN": "1", **(env or {})})
     assert out.returncode == 0, out.stderr.decode("utf-8", "replace")
     return out.stdout.decode("utf-8", "replace")

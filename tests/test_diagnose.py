@@ -103,3 +103,13 @@ def test_deadline_respected(run_diag):
 def test_unknown_domain(run_diag):
     with pytest.raises(KeyError):
         run_diag(domain="nope.example")
+
+
+def test_broken_segment_gets_firewall_explanation(run_diag):
+    from fakes import rec
+    fwout = rec(("listen", "0.0.0.0", 8629), ("fw", "firewalld", "running"), ("fwzone", "public"), ("fwallow", "public", "22/tcp"))
+    d = run_diag(ex=FakeExecutor(results=ALL_OK, by_script={("was01", "tcpprobe"): rec(("tcp", "10.1.3.21", 8629, "timeout")),
+                                                           ("db01", "fwinfo"): fwout}))
+    s = d["cause"]
+    assert s["node"] == "was01-portal" and "firewalld(public 존)에 8629/tcp 허용 없음" in s["summary"]
+    assert "확인 명령: sudo firewall-cmd --zone=public --list-all" in s["evidence"]
