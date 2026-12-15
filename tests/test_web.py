@@ -187,3 +187,12 @@ def test_app_reloads_on_rev_change(unlocked_app):
 def test_demo_status(demo_app):
     rep = handle(demo_app, "POST", "/api/status/run", H, b"{}")[1]
     assert rep["summary"]["warn"] >= 1 and rep["summary"]["fail"] >= 1
+
+
+def test_memo_shows_immediately(unlocked_app):
+    from svcmon import assets
+    handle(unlocked_app, "POST", "/api/status/run", H, b"{}")
+    assert assets.apply(unlocked_app.store, {"hosts": [{"name": "was01", "memo": "새 메모"}],
+                                             "services": [{"id": "was01-portal", "purpose": "새 용도"}]})["errors"] == []
+    st = handle(unlocked_app, "GET", "/api/status", H, b"")[1]
+    assert st["hosts"]["was01"]["memo"] == "새 메모" and st["services"]["was01-portal"]["purpose"] == "새 용도"

@@ -15,6 +15,7 @@ class SvcCheck:
     reasons: list[str] = field(default_factory=list)
     pids: list[int] = field(default_factory=list)
     dup: bool = False
+    verified: list[str] = field(default_factory=list)  # 실제로 확인한 항목: process, port, health
 
 
 def _tomcat(svc: Service, p: Proc) -> bool:
@@ -75,7 +76,9 @@ def judge(svc: Service, matched: list[Proc], listens: set[int], health_code: str
     if dup:
         warns.append(f"프로세스 {len(matched)}개(중복)")
     status = "fail" if fails else "warn" if warns else "ok"
-    return SvcCheck(svc.id, status, fails + warns, [p.pid for p in matched], dup)
+    verified = ((["process"] if svc.type != "iis" else []) + (["port"] if svc.ports else [])
+                + (["health"] if health_code not in (None, "nocurl") else []))
+    return SvcCheck(svc.id, status, fails + warns, [p.pid for p in matched], dup, verified)
 
 
 def zombies(procs: list[Proc]) -> list[Proc]:

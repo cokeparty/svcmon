@@ -24,3 +24,8 @@ def test_parse_other_kinds():
     assert c.db == [["login", "ok"]] and c.owner_unavailable is True
     assert c.files == {"/etc/nginx/nginx.conf": "server 10.1.2.11:8080;\n}\n"}
     assert c.other == {"weird": [["x"]]} and c.bad_lines == 0
+
+
+def test_parse_listen_addrs():
+    c = parse_records("listen\t127.0.0.1\t5432\nlisten\t0.0.0.0\t5432\nlisten\t*\t80\n")
+    assert c.listen_addrs == {5432: {"127.0.0.1", "0.0.0.0"}, 80: {"*"}} and c.listens == {5432, 80}

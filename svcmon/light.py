@@ -104,7 +104,8 @@ def _external(svc, addr: str, probe_mod) -> SvcCheck:
         if days is not None and days <= TLS_WARN_DAYS:
             warns.append(f"인증서 {days}일 후 만료")
     status = "fail" if fails else "warn" if warns else "ok"
-    return SvcCheck(svc.id, status, fails + warns)
+    return SvcCheck(svc.id, status, fails + warns,
+                    verified=(["port"] if svc.ports else []) + (["health"] if svc.health_url else []))
 
 
 def check_services(inv: Inventory, hostchecks: dict[str, HostCheck], probe_mod=probe) -> dict[str, SvcCheck]:
@@ -125,8 +126,10 @@ def check_services(inv: Inventory, hostchecks: dict[str, HostCheck], probe_mod=p
             if c.owner_unavailable and not c.owners:
                 sc.reasons.append("포트 보유 확인 불가")
             else:
-                owners = set(c.owners.values())
-                sc.reasons += [f"PID {pid} 포트 {'보유' if pid in owners else '없음'}" for pid in sc.pids]
+                # 판정은 PID가 아니라 포트 기준. PID는 어느 프로세스를 정리할지 가리키려고 함께 적는다
+                held = {pid: port for port, pid in c.owners.items()}
+                sc.reasons += [f"포트 {held[pid]} 사용 중 (PID {pid})" if pid in held else f"포트 없음 (PID {pid})"
+                               for pid in sc.pids]
         out[svc.id] = sc
     return out
 
@@ -139,7 +142,10 @@ def run_light(inv: Inventory, executor, store, checks_dir: Path, probe_mod=probe
     hosts, services = {}, {}
     for sid, sc in scs.items():
         svc = inv.services[sid]
+        hc = hcs.get(svc.host)
+        la = hc.collect.listen_addrs if hc and hc.collect else {}
         services[sid] = {"status": sc.status, "reasons": sc.reasons, "pids": sc.pids, "dup": sc.dup, "host": svc.host,
+                         "verified": sc.verified, "listen_addrs": {str(p): sorted(la[p]) for p in svc.ports if p in la},
                          "type": svc.type, "purpose": svc.purpose, "ports": list(svc.ports),
                          "action": "dedupe-tomcat" if sc.dup else None}  # 조치 가능 표시만, 실행은 호출 시에만
         store.put_result("service", sid, sc.status, services[sid])

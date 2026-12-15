@@ -184,6 +184,12 @@ def _status(app, body, q, m):
              if app.inv is None or k in app.inv.hosts}
     services = {k: {**v["detail"], "ts": v["ts"]} for k, v in app.store.latest("service").items()
                 if app.inv is None or k in app.inv.services}
+    if app.inv is not None:  # 메모·용도처럼 사람이 고치는 값은 점검 결과가 아니라 지금 자산에서 읽는다
+        for k, h in hosts.items():
+            x = app.inv.hosts[k]
+            h.update(memo=x.memo, group=x.group, ip=x.ip, os=x.os)
+        for k, s in services.items():
+            s.update(purpose=app.inv.services[k].purpose, host=app.inv.services[k].host)
     summary = {"ok": 0, "warn": 0, "fail": 0, "unknown": 0}
     for h in hosts.values():
         summary[h.get("overall", "unknown")] = summary.get(h.get("overall", "unknown"), 0) + 1

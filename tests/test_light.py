@@ -40,7 +40,23 @@ def test_duplicate_triggers_owner_lookup_with_sudo():
     svcs = check_services(INV, check_hosts(INV, ex, CHECKS, ["was01"]))
     assert ("was01", "owners", True) in ex.calls_summary
     r = svcs["was01-portal"]
-    assert "PID 2101 포트 보유" in r.reasons and "PID 2290 포트 없음" in r.reasons
+    assert "포트 8080 사용 중 (PID 2101)" in r.reasons and "포트 없음 (PID 2290)" in r.reasons
+
+
+def test_verified_items():
+    ex = FakeExecutor({"was01": ok(WAS01_OK)})
+    hc = check_hosts(INV, ex, CHECKS, ["was01"])
+    assert check_services(INV, hc)["was01-portal"].verified == ["process", "port", "health"]
+    nohealth = load_inventory(FIX / "inv_ok")
+    from dataclasses import replace
+    nohealth.services["was01-portal"] = replace(nohealth.services["was01-portal"], health_url=None)
+    assert check_services(nohealth, hc)["was01-portal"].verified == ["process", "port"]
+
+
+def test_service_detail_has_listen_addrs(store):
+    rep = run_light(INV, FakeExecutor({"was01": ok(WAS01_OK)}), store, CHECKS, probe_mod=FakeProbe())
+    assert rep["services"]["was01-portal"]["listen_addrs"] == {"8080": ["*"]}
+    assert rep["services"]["was01-portal"]["verified"] == ["process", "port", "health"]
 
 
 def test_no_owner_lookup_without_duplicate():

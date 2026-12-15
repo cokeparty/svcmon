@@ -18,6 +18,7 @@ class Proc:
 class Collect:
     procs: list[Proc] = field(default_factory=list)
     listens: set[int] = field(default_factory=set)
+    listen_addrs: dict[int, set[str]] = field(default_factory=dict)
     addrs: set[str] = field(default_factory=set)
     conns: list[tuple[str, int, str, int]] = field(default_factory=list)
     health: dict[str, str] = field(default_factory=dict)
@@ -46,7 +47,9 @@ def parse_records(text: str) -> Collect:
                     raise ValueError
                 c.procs.append(Proc(int(rest[0]), int(rest[1]), rest[2], rest[3], rest[4], "\t".join(rest[5:])))
             elif kind == "listen":
-                c.listens.add(int(rest[1]))
+                port = int(rest[1])
+                c.listens.add(port)
+                c.listen_addrs.setdefault(port, set()).add(rest[0])
             elif kind == "addr":
                 c.addrs.add(rest[0])
             elif kind == "conn":
