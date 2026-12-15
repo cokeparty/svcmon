@@ -104,14 +104,6 @@ def test_master_change(unlocked_app):
     assert unlocked_app.vault.check_master("n")
 
 
-def test_memo_writes_yaml(unlocked_app):
-    st = handle(unlocked_app, "POST", "/api/memo", H,
-                j({"kind": "services", "id": "was01-portal", "field": "purpose", "value": "새 용도"}))[0]
-    assert st == 200
-    assert "새 용도" in (unlocked_app.inv_dir / "services.yaml").read_text(encoding="utf-8")
-    assert unlocked_app.inv.services["was01-portal"].purpose == "새 용도"
-
-
 def test_hostkey_accept(unlocked_app):
     assert handle(unlocked_app, "POST", "/api/hostkey/accept", H, j({"host": "was01"}))[0] == 200
     assert unlocked_app.executor.accepted == ["was01"]
@@ -176,16 +168,20 @@ def test_act_endpoint_and_scheduler_never_acts(unlocked_app):
     assert handle(unlocked_app, "POST", "/api/act", H, j({"action": "nope", "service": "was01-portal"}))[0] == 404
 
 
-def test_discover_and_diff_endpoints(unlocked_app):
+def test_discover_endpoint(unlocked_app):
     from fakes import rec
     unlocked_app.executor = FakeExecutor(ALL_OK, by_script={("was01", "owners"): rec(("owner", 8080, 2101))})
     r = handle(unlocked_app, "POST", "/api/discover", H, j({"hosts": ["was01"]}))[1]
-    assert r["drafts"][0]["type"] == "tomcat" and r["diff"]["only_on_server"] == []
-    assert (unlocked_app.inv_dir / "discovered.yaml").is_file()
-    (unlocked_app.inv_dir / "imported.yaml").write_text("hosts:\n - {name: web09, ip: 10.1.2.39, os: linux}\n", encoding="utf-8")
-    d = handle(unlocked_app, "GET", "/api/inventory-diff", H, b"")[1]
-    assert d["only_in_list"] == ["web09"]
+    assert r["drafts"][0]["type"] == "tomcat" and r["unregistered"] == []
+    assert (unlocked_app.drafts_dir / "discovered.json").is_file()
     assert handle(unlocked_app, "POST", "/api/discover", H, j({"hosts": ["nohost"]}))[0] == 400
+
+
+def test_app_reloads_on_rev_change(unlocked_app):
+    from svcmon import assets
+    assert assets.apply(unlocked_app.store, {"hosts": [{"name": "new01", "ip": "10.9.9.9", "os": "linux"}]})["errors"] == []
+    handle(unlocked_app, "GET", "/api/status", H, b"")
+    assert "new01" in unlocked_app.inv.hosts
 
 
 def test_demo_status(demo_app):

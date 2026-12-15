@@ -59,20 +59,19 @@ def test_act_cli(monkeypatch, capsys):
     assert "승인 대기 #3" in capsys.readouterr().out
 
 
-def test_import_excel_cli_writes_draft(tmp_path, capsys):
-    import openpyxl
-    from conftest import copy_tree
-    copy_tree(FIX / "inv_ok", tmp_path / "inv")
-    wb = openpyxl.Workbook()
-    for r in (["서버명", "IP", "OS"], ["was01", "10.1.2.99", "SunOS"], ["web09", "10.1.2.39", "RHEL 8"]):
-        wb.active.append(r)
-    wb.save(tmp_path / "a.xlsx")
-    (tmp_path / "map.yaml").write_text("name: 서버명\nip: IP\nos: OS\n", encoding="utf-8")
-    assert cli.main(["import-excel", str(tmp_path / "a.xlsx"), "--map", str(tmp_path / "map.yaml"),
-                     "--inventory", str(tmp_path / "inv")]) == 1
+def test_cli_assets_import_exit_codes(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SVCMON_DB_URL", f"sqlite:///{tmp_path / 'c.db'}")
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps({"hosts": [{"name": "web09", "ip": "10.1.2.39", "os": "linux"}]}), encoding="utf-8")
+    assert cli.main(["assets", "import", str(good), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["added"] == 1
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"hosts": [{"name": "web10", "ip": "bad", "os": "linux"}]}), encoding="utf-8")
+    assert cli.main(["assets", "import", str(bad), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["errors"]
+    assert cli.main(["assets", "export"]) == 0
     out = capsys.readouterr().out
-    assert "web09" in out and "10.1.2.99" in out
-    assert "web09" in (tmp_path / "inv" / "imported.yaml").read_text(encoding="utf-8")
+    assert "web09" in out and "web10" not in out
 
 
 def test_serve_not_running(monkeypatch, capsys):
@@ -80,11 +79,9 @@ def test_serve_not_running(monkeypatch, capsys):
     assert cli.main(["status"]) == 3 and "svcmon serve" in capsys.readouterr().err
 
 
-def test_validate_offline(tmp_path, capsys):
-    assert cli.main(["validate", "--inventory", str(FIX / "inv_ok")]) == 0
-    (tmp_path / "hosts.yaml").write_text("hosts:\n - {name: h, ip: bad, os: linux}\n", encoding="utf-8")
-    assert cli.main(["validate", "--inventory", str(tmp_path)]) == 2
-    assert "ip" in capsys.readouterr().out
+def test_validate_db(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SVCMON_DB_URL", f"sqlite:///{tmp_path / 'c.db'}")
+    assert cli.main(["validate"]) == 0 and "이상 없음" in capsys.readouterr().out
 
 
 def test_secret_check(monkeypatch, capsys):

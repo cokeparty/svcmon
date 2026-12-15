@@ -19,7 +19,6 @@ HOSTPORT_RE = re.compile(r"^[A-Za-z0-9.-]+:\d{1,5}$")
 DOMAIN_RE = re.compile(r"^[A-Za-z0-9.-]+$")
 ENVKEY_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 ENVVAL_RE = re.compile(r"^[A-Za-z0-9_./:-]+$")
-TEXT_FIELDS = {"hosts": ("memo",), "services": ("purpose",)}
 
 
 class InventoryError(Exception):
@@ -46,9 +45,10 @@ def _tuple(v) -> tuple:
     return tuple(v) if isinstance(v, (list, tuple)) else (v,)
 
 
-def _parse(dir: Path) -> tuple[Inventory, list[str]]:
+def read_yaml_dir(dir: Path) -> tuple[dict[str, list[tuple[str, dict]]], list[str]]:
+    """YAML 폴더를 읽어 종류별 (파일 이름, 항목) 목록으로. defaults는 각 host에 풀어 넣는다."""
     errs: list[str] = []
-    raw = {"hosts": [], "services": [], "devices": [], "domains": []}
+    raw: dict[str, list[tuple[str, dict]]] = {"hosts": [], "services": [], "devices": [], "domains": []}
     defaults: dict = {}
     yaml = YAML(typ="safe")
     for f in _yaml_files(dir):
@@ -64,14 +64,24 @@ def _parse(dir: Path) -> tuple[Inventory, list[str]]:
         for key in raw:
             for item in doc.get(key) or []:
                 if isinstance(item, dict):
-                    raw[key].append((f.name, item))
+                    raw[key].append((f.name, dict(item)))
                 else:
                     errs.append(f"{f.name}: {key} 항목 형식 오류: {item!r}")
+    base = {k: v for k, v in defaults.items() if k in ("credential", "sudo_credential", "port", "legacy_algos")}
+    raw["hosts"] = [(fn, {**base, **d}) for fn, d in raw["hosts"]]
+    return raw, errs
 
+
+def parse_docs(raw: dict[str, list[dict]]) -> tuple[Inventory, list[str]]:
+    """자산 문서(종류별 사전 목록)를 검증해 Inventory로. DB·가져오기·YAML이 모두 이 검증을 쓴다."""
+    return _parse_items({k: [("자산", d) for d in raw.get(k) or []] for k in ("hosts", "services", "devices", "domains")}, [])
+
+
+def _parse_items(raw: dict[str, list[tuple[str, dict]]], errs: list[str]) -> tuple[Inventory, list[str]]:
     inv = Inventory()
 
     def bad(fname, kind, id_, msg):
-        errs.append(f"{fname}: {kind} '{id_}': {msg}")
+        errs.append(f"{fname + ': ' if fname != '자산' else ''}{kind} '{id_}': {msg}")
 
     def chk(fname, kind, id_, fieldname, value, rx):
         if value is not None and not rx.match(str(value)):
@@ -83,7 +93,6 @@ def _parse(dir: Path) -> tuple[Inventory, list[str]]:
                 bad(fname, kind, id_, f"ports 값 오류: {p!r}")
 
     for fname, d in raw["hosts"]:
-        d = {**{k: v for k, v in defaults.items() if k in ("credential", "sudo_credential", "port", "legacy_algos")}, **d}
         name = str(d.get("name", ""))
         if not ID_RE.match(name):
             bad(fname, "host", name, "name 형식 오류")
@@ -179,7 +188,7 @@ def _parse(dir: Path) -> tuple[Inventory, list[str]]:
         if d.get("dns_server") is not None and not _is_ip(d.get("dns_server")):
             bad(fname, "domain", name, "dns_server 형식 오류")
         chk(fname, "domain", name, "url_path", d.get("url_path", "/"), URLPATH_RE)
-        inv.domains[name] = Domain(name=name, entry=str(d.get("entry", "")),
+        inv.domains[name] = Domain(name=name, entry=str(d.get("entry", "")), was=tuple(str(x) for x in _tuple(d.get("was"))),
                                    expect_ip=tuple(str(x) for x in _tuple(d.get("expect_ip"))),
                                    url_path=str(d.get("url_path", "/") or "/"),
                                    dns_server=d.get("dns_server"), probe_from=d.get("probe_from"))
@@ -206,6 +215,11 @@ def _parse(dir: Path) -> tuple[Inventory, list[str]]:
     return inv, errs
 
 
+def _parse(dir: Path) -> tuple[Inventory, list[str]]:
+    raw, errs = read_yaml_dir(dir)
+    return _parse_items(raw, errs)
+
+
 def check_inventory(dir: Path) -> list[str]:
     if not Path(dir).is_dir() or not _yaml_files(Path(dir)):
         return [f"인벤토리 폴더가 없거나 YAML 파일이 없습니다: {dir}"]
@@ -217,23 +231,3 @@ def load_inventory(dir: Path) -> Inventory:
     if errs:
         raise InventoryError(errs)
     return inv
-
-
-def set_text(dir: Path, kind: str, id: str, field: str, value: str) -> None:
-    """웹에서 고친 메모·용도를 주석을 보존하며 YAML에 다시 쓴다."""
-    if field not in TEXT_FIELDS.get(kind, ()):
-        raise ValueError(f"고칠 수 없는 필드: {kind}.{field}")
-    if "\n" in value or len(value) > 500:
-        raise ValueError("메모는 한 줄, 500자 이내")
-    key = "name" if kind == "hosts" else "id"
-    yaml = YAML()
-    yaml.preserve_quotes = True
-    for f in _yaml_files(Path(dir)):
-        doc = yaml.load(f.read_text(encoding="utf-8"))
-        for item in (doc or {}).get(kind) or []:
-            if str(item.get(key)) == id:
-                item[field] = value
-                with f.open("w", encoding="utf-8") as fh:
-                    yaml.dump(doc, fh)
-                return
-    raise KeyError(f"{kind} '{id}' 없음")

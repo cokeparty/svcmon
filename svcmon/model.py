@@ -60,6 +60,7 @@ class Device:
 class Domain:
     name: str
     entry: str
+    was: tuple[str, ...] = ()  # 이 도메인을 처리하는 WAS(서비스 id). 진단 범위를 좁힌다
     expect_ip: tuple[str, ...] = ()
     url_path: str = "/"
     dns_server: str | None = None

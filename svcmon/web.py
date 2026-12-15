@@ -12,7 +12,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import dpapi, paths
-from .inventory import ID_RE, check_inventory, load_inventory, set_text
+from . import assets
+from .inventory import ID_RE
 from .light import run_light
 from .scripts import Script, render
 from .db import resolve_url
@@ -37,7 +38,8 @@ class App:
         self.app_dir = Path(app_dir)
         self.demo = demo
         base = self.app_dir / "demo" if demo else self.app_dir
-        self.inv_dir = base / "inventory"
+        self.yaml_dir = base / "inventory"  # 첫 실행 때 한 번 DB로 옮긴다
+        self.drafts_dir = self.app_dir / "drafts"
         self.data_dir = Path(data_dir) if data_dir else self.app_dir / "data"
         self.checks_dir = Path(checks_dir) if checks_dir else self.app_dir / "checks"
         self.actions_dir = self.app_dir / "actions"
@@ -50,6 +52,7 @@ class App:
         self.executor = None
         self.inv = None
         self.inv_errors: list[str] = []
+        self.assets_rev = -1
         self.check_lock = threading.Lock()
         self.last_prune = 0.0
         self.last_links: dict | None = None
@@ -68,12 +71,19 @@ class App:
         return self.vault is None
 
     def reload_inventory(self) -> list[str]:
-        self.inv_errors = check_inventory(self.inv_dir) if self.inv_dir.is_dir() else [f"인벤토리 폴더 없음: {self.inv_dir}"]
-        if not self.inv_errors:
-            self.inv = load_inventory(self.inv_dir)
-            if self.vault is not None:
-                self._make_executor()
+        mig = assets.migrate_yaml(self.store, self.yaml_dir)
+        self.assets_rev = self.store.assets_rev()
+        inv, errs = assets.load(self.store)
+        self.inv_errors = (mig or {}).get("errors") or errs
+        self.inv = inv if not self.inv_errors else None
+        if self.inv is not None and self.vault is not None:
+            self._make_executor()
         return self.inv_errors
+
+    def maybe_reload(self) -> None:
+        """CLI 가져오기처럼 다른 곳에서 자산을 바꿨으면 다시 읽는다."""
+        if self.store.assets_rev() != self.assets_rev:
+            self.reload_inventory()
 
     def _make_executor(self) -> None:
         if self.inv is None:
@@ -124,7 +134,7 @@ class App:
         if self.vault is None:
             raise ApiError(423, "잠겨 있습니다. 마스터 비밀번호로 잠금을 푸세요")
         if self.inv is None:
-            raise ApiError(409, "인벤토리 오류: " + "; ".join(self.inv_errors[:5]))
+            raise ApiError(409, "자산 오류: " + "; ".join(self.inv_errors[:5]) if self.inv_errors else "등록된 자산이 없습니다")
 
     def run_light_now(self) -> dict:
         self.need_unlocked()
@@ -166,11 +176,6 @@ def _setup(app, body, q, m):
 def _unlock(app, body, q, m):
     app.unlock(str(body.get("password", "")), bool(body.get("remember", False)))
     return {"ok": True}
-
-
-@route("POST", "/api/reload")
-def _reload(app, body, q, m):
-    return {"inventory_errors": app.reload_inventory()}
 
 
 @route("GET", "/api/status")
@@ -276,35 +281,17 @@ def _act(app, body, q, m):
         raise ApiError(404, str(e))
 
 
-def _read_draft(path: Path, key: str) -> list[dict]:
-    from ruamel.yaml import YAML
-    if not path.is_file():
-        return []
-    try:
-        return list((YAML(typ="safe").load(path.read_text(encoding="utf-8")) or {}).get(key) or [])
-    except Exception:
-        return []
-
-
 @route("POST", "/api/discover")
 def _discover(app, body, q, m):
-    from .discover import diff, discover, write_drafts
+    from .discover import discover, unregistered, write_drafts
     app.need_unlocked()
     hosts = body.get("hosts") or list(app.inv.hosts)
     if not isinstance(hosts, list) or any(h not in app.inv.hosts for h in hosts):
-        raise ApiError(400, "인벤토리에 없는 서버가 있습니다")
+        raise ApiError(400, "자산에 없는 서버가 있습니다")
     drafts = discover(app.inv, app.executor, app.checks_dir, hosts, pfiles=bool(body.get("pfiles")))
-    write_drafts(app.inv_dir / "discovered.yaml", "services", drafts)
-    return {"drafts": drafts, "diff": diff(app.inv, drafts, _read_draft(app.inv_dir / "imported.yaml", "hosts"))}
-
-
-@route("GET", "/api/inventory-diff")
-def _inv_diff(app, body, q, m):
-    from .discover import diff
-    if app.inv is None:
-        raise ApiError(409, "인벤토리 오류를 먼저 고치세요")
-    return diff(app.inv, _read_draft(app.inv_dir / "discovered.yaml", "services"),
-                _read_draft(app.inv_dir / "imported.yaml", "hosts"))
+    new = unregistered(app.inv, drafts)
+    write_drafts(app.drafts_dir / "discovered.json", new)
+    return {"drafts": drafts, "unregistered": new}
 
 
 @route("GET", "/api/domains")
@@ -413,16 +400,6 @@ def _master(app, body, q, m):
     return {"ok": True}
 
 
-@route("POST", "/api/memo")
-def _memo(app, body, q, m):
-    try:
-        set_text(app.inv_dir, str(body.get("kind")), str(body.get("id")), str(body.get("field")), str(body.get("value", "")))
-    except (ValueError, KeyError) as e:
-        raise ApiError(400, str(e))
-    app.reload_inventory()
-    return {"ok": True}
-
-
 @route("POST", "/api/hostkey/accept")
 def _hostkey(app, body, q, m):
     app.need_unlocked()
@@ -456,6 +433,7 @@ def handle(app: App, method: str, path: str, headers: dict, body: bytes) -> tupl
     if method == "GET" and (u.path == "/" or u.path.startswith("/static/")):
         return _static(u.path)
     q = {k: v[-1] for k, v in parse_qs(u.query).items()}
+    app.maybe_reload()
     for meth, rx, fn in ROUTES:
         mt = rx.match(u.path)
         if mt and meth == method:
@@ -475,6 +453,7 @@ def handle(app: App, method: str, path: str, headers: dict, body: bytes) -> tupl
 
 
 def scheduler_tick(app: App) -> dict | None:
+    app.maybe_reload()
     if app.locked or app.inv is None:
         return None
     rep = app.run_light_now()

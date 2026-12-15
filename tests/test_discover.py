@@ -1,19 +1,12 @@
-import openpyxl
-import pytest
+import json
 
 from conftest import CHECKS, FIX, copy_tree
 from fakes import WAS01_DUP, FakeExecutor, rec
-from svcmon.discover import classify_process, diff, discover, import_excel, write_drafts
+from svcmon.discover import classify_process, discover, unregistered, write_drafts
 from svcmon.inventory import load_inventory
 
 INV = load_inventory(FIX / "inv_ok")
 
-
-def make_xlsx(path, rows):
-    wb = openpyxl.Workbook()
-    for r in rows:
-        wb.active.append(r)
-    wb.save(path)
 
 
 def test_classify_process():
@@ -37,33 +30,12 @@ def test_discover_builds_drafts_with_ports():
     assert ("was01", "owners", True) in ex.calls_summary
 
 
-def test_import_excel_maps_columns(tmp_path):
-    make_xlsx(tmp_path / "a.xlsx", [["서버명", "IP", "OS", "업무"], ["was01", "10.1.2.11", "SunOS 5.10", "민원"],
-                                     ["web09", "10.1.2.39", "RHEL 8", "민원"], [None, None, None, None]])
-    rows = import_excel(tmp_path / "a.xlsx", {"name": "서버명", "ip": "IP", "os": "OS", "group": "업무"})
-    assert rows[0] == {"name": "was01", "ip": "10.1.2.11", "os": "solaris10", "group": "민원"}
-    assert rows[1]["os"] == "linux" and len(rows) == 2
+def test_unregistered():
+    d = unregistered(INV, [{"host": "was01", "type": "tomcat", "home": "/app/tomcat_new", "ports": [8180]},
+                           {"host": "was01", "type": "tomcat", "home": "/app/tomcat_portal", "ports": [8080]}])
+    assert [s["home"] for s in d] == ["/app/tomcat_new"]
 
 
-def test_import_excel_missing_column(tmp_path):
-    make_xlsx(tmp_path / "a.xlsx", [["서버명"], ["was01"]])
-    with pytest.raises(KeyError):
-        import_excel(tmp_path / "a.xlsx", {"name": "서버명", "ip": "IP"})
-
-
-def test_diff():
-    d = diff(INV, discovered=[{"host": "was01", "type": "tomcat", "home": "/app/tomcat_new", "ports": [8180]},
-                              {"host": "was01", "type": "tomcat", "home": "/app/tomcat_portal", "ports": [8080]}],
-             imported=[{"name": "web09", "ip": "10.1.2.39"}, {"name": "was01", "ip": "10.1.2.99"}])
-    assert "web09" in d["only_in_list"]
-    assert any(m["host"] == "was01" and m["field"] == "ip" for m in d["mismatched"])
-    assert [s["home"] for s in d["only_on_server"]] == ["/app/tomcat_new"]
-
-
-def test_writes_drafts_not_inventory(tmp_path):
-    copy_tree(FIX / "inv_ok", tmp_path)
-    before = (tmp_path / "services.yaml").read_text(encoding="utf-8")
-    write_drafts(tmp_path / "discovered.yaml", "services", [{"id": "x", "host": "was01", "type": "tomcat"}])
-    assert (tmp_path / "services.yaml").read_text(encoding="utf-8") == before
-    assert "x" not in load_inventory(tmp_path).services
-    assert "was01" in (tmp_path / "discovered.yaml").read_text(encoding="utf-8")
+def test_writes_drafts_as_import_json(tmp_path):
+    write_drafts(tmp_path / "d" / "discovered.json", [{"id": "x", "host": "was01", "type": "tomcat"}])
+    assert json.loads((tmp_path / "d" / "discovered.json").read_text(encoding="utf-8"))["services"][0]["id"] == "x"

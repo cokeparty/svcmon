@@ -1,7 +1,0 @@
-# 엑셀 열 이름 매핑 (svcmon import-excel 자산목록.xlsx --map map.yaml)
-# 왼쪽은 svcmon 필드, 오른쪽은 엑셀 첫 줄의 열 이름
-name: 서버명
-ip: IP
-os: OS
-group: 업무
-memo: 비고

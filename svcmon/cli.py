@@ -170,66 +170,64 @@ def cmd_act(a) -> int:
     return {"done": 0, "noop": 0, "pending": 1}.get(r["status"], 2)
 
 
-def _print_diff(d: dict) -> None:
-    for n in d["only_in_list"]:
-        print(f"  [목록에만 있음] {n}")
-    for s in d["only_on_server"]:
-        print(f"  [서버에만 있음] {s['host']} {s['type']} {s.get('home') or ''} 포트 {s.get('ports')}")
-    for x in d["mismatched"]:
-        print(f"  [정보 다름] {x['host']} {x['field']}: 목록 {x['list']} / 인벤토리 {x['inventory']}")
-    if not any(d.values()):
-        print("  차이 없음")
-
-
 def cmd_discover(a) -> int:
     hosts = [h.strip() for h in a.hosts.split(",")] if a.hosts else None
     r = api("POST", "/api/discover", {"hosts": hosts, "pfiles": a.pfiles})
 
     def human(d):
-        print(f"서비스 {len(d['drafts'])}개를 찾아 inventory/discovered.yaml에 초안으로 썼습니다.")
-        _print_diff(d["diff"])
+        print(f"서비스 {len(d['drafts'])}개를 찾았습니다. 자산에 없는 것 {len(d['unregistered'])}개는 drafts/discovered.json에 썼습니다.")
+        for s in d["unregistered"]:
+            print(f"  [자산에 없음] {s['host']} {s['type']} {s.get('home') or ''} 포트 {s.get('ports')}")
 
     _out(r, a.json, human)
-    return 1 if any(r["diff"].values()) else 0
+    return 1 if r["unregistered"] else 0
 
 
-def cmd_import_excel(a) -> int:
-    from ruamel.yaml import YAML
+def _store(a):
+    from .db import resolve_url
+    from .store import Store
+    return Store(resolve_url(paths.app_dir(), paths.app_dir() / "data", getattr(a, "demo", False)))
 
-    from .discover import diff, import_excel, write_drafts
-    from .inventory import InventoryError, load_inventory
-    inv_dir = Path(a.inventory) if a.inventory else paths.app_dir() / "inventory"
-    mapping = YAML(typ="safe").load(Path(a.map).read_text(encoding="utf-8"))
+
+def cmd_assets(a) -> int:
+    from . import assets
+    st = _store(a)
+    if a.action == "export":
+        text = json.dumps(assets.export(st), ensure_ascii=False, indent=2)
+        if a.out:
+            Path(a.out).write_text(text, encoding="utf-8")
+            print(f"자산을 {a.out}에 썼습니다.")
+        else:
+            print(text)
+        return 0
+    if not a.file:
+        raise CliError("가져올 파일(.json 또는 .yaml)이 필요합니다")
     try:
-        rows = import_excel(Path(a.file), mapping, a.sheet)
-    except KeyError as e:
-        raise CliError(str(e).strip("'\""))
-    inv_dir.mkdir(parents=True, exist_ok=True)
-    write_drafts(inv_dir / "imported.yaml", "hosts", rows)
-    try:
-        d = diff(load_inventory(inv_dir), [], rows)
-    except InventoryError:
-        d = {"only_in_list": [r["name"] for r in rows], "only_on_server": [], "mismatched": []}
-    data = {"rows": len(rows), "diff": d}
+        payload = assets.read_file(Path(a.file))
+    except (OSError, ValueError) as e:
+        raise CliError(f"파일을 읽을 수 없습니다: {e}")
+    r = assets.apply(st, payload, dry_run=a.dry_run)
 
     def human(x):
-        print(f"{x['rows']}개 서버를 {inv_dir / 'imported.yaml'}에 초안으로 썼습니다.")
-        _print_diff(x["diff"])
+        if x["errors"]:
+            print("반영하지 않았습니다. 오류:")
+            print("\n".join(f"  {e}" for e in x["errors"]))
+        else:
+            print(f"{'(시험) ' if a.dry_run else ''}추가 {x['added']}, 수정 {x['updated']}, 삭제 {x['deleted']}")
 
-    _out(data, a.json, human)
-    return 1 if any(d.values()) else 0
+    _out(r, a.json, human)
+    return 2 if r["errors"] else 0
 
 
 def cmd_validate(a) -> int:
-    from .inventory import check_inventory
-    d = Path(a.inventory) if a.inventory else paths.app_dir() / "inventory"
-    errs = check_inventory(d)
+    from . import assets
+    errs = assets.load(_store(a))[1]
     if a.json:
         print(json.dumps({"errors": errs}, ensure_ascii=False, indent=2))
     elif errs:
         print("\n".join(errs))
     else:
-        print(f"인벤토리 이상 없음: {d}")
+        print("자산 이상 없음")
     return 2 if errs else 0
 
 
@@ -312,22 +310,23 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_act)
 
-    s = sub.add_parser("discover", help="서버에 떠 있는 미들웨어를 찾아 초안(discovered.yaml) 작성")
+    s = sub.add_parser("discover", help="서버에 떠 있는 미들웨어를 찾아 자산에 없는 것을 drafts/discovered.json으로")
     s.add_argument("--hosts", help="서버 이름, 쉼표 구분 (없으면 전체)")
     s.add_argument("--pfiles", action="store_true", help="lsof 없는 Solaris에서 pfiles 사용(대상 프로세스가 잠깐 멈춤)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_discover)
 
-    s = sub.add_parser("import-excel", help="엑셀 자산 목록을 초안(imported.yaml)으로 (serve 없이 동작)")
-    s.add_argument("file")
-    s.add_argument("--map", required=True, help="열 매핑 YAML (예: name: 서버명)")
-    s.add_argument("--sheet")
-    s.add_argument("--inventory")
+    s = sub.add_parser("assets", help="자산 가져오기·내보내기 (serve 없이 동작)")
+    s.add_argument("action", choices=["import", "export"])
+    s.add_argument("file", nargs="?", help="import: .json 또는 .yaml")
+    s.add_argument("--out", help="export: 쓸 파일 (없으면 화면에)")
+    s.add_argument("--dry-run", action="store_true", help="검사만 하고 쓰지 않음")
+    s.add_argument("--demo", action="store_true", help="데모 DB에")
     s.add_argument("--json", action="store_true")
-    s.set_defaults(fn=cmd_import_excel)
+    s.set_defaults(fn=cmd_assets)
 
-    s = sub.add_parser("validate", help="인벤토리 검사 (serve 없이 동작)")
-    s.add_argument("--inventory")
+    s = sub.add_parser("validate", help="DB에 든 자산 검사 (serve 없이 동작)")
+    s.add_argument("--demo", action="store_true")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_validate)
 

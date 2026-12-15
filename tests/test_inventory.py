@@ -1,5 +1,5 @@
 from conftest import FIX, copy_tree, write
-from svcmon.inventory import check_inventory, load_inventory, set_text
+from svcmon.inventory import check_inventory, load_inventory
 
 
 def test_load_ok():
@@ -27,9 +27,3 @@ def test_rejects_shell_metachar(tmp_path):
     write(tmp_path, "services.yaml", "services:\n - {id: s1, host: h1, type: tomcat, home: '/app/x; rm -rf /'}\n")
     assert any("home" in e for e in check_inventory(tmp_path))
 
-
-def test_set_text_keeps_comments(tmp_path):
-    copy_tree(FIX / "inv_ok", tmp_path)
-    set_text(tmp_path, "services", "was01-portal", "purpose", "민원포털 업무 WAS (2호기 예정)")
-    text = (tmp_path / "services.yaml").read_text(encoding="utf-8")
-    assert "# 민원 업무" in text and "2호기 예정" in text
