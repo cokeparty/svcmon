@@ -96,3 +96,17 @@ def test_secret_import_does_not_echo(monkeypatch, capsys, tmp_path):
     assert cli.main(["secret", "import", str(tmp_path / "c.csv")]) == 0
     out = capsys.readouterr()
     assert sent[0]["password"] == "pw-qq" and "pw-qq" not in out.out + out.err and "지우세요" in out.out
+
+
+def test_noarg_opens_browser_when_running(monkeypatch):
+    opened = []
+    monkeypatch.setattr(cli, "api", lambda m, p, b=None: {"locked": False})
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url))
+    assert cli.main([]) == 0 and opened == ["http://127.0.0.1:8700/"]
+
+
+def test_port_from_ini(tmp_path, monkeypatch):
+    monkeypatch.delenv("SVCMON_PORT", raising=False)
+    monkeypatch.setattr(cli.paths, "app_dir", lambda: tmp_path)
+    (tmp_path / "svcmon.ini").write_text("[web]\nport = 8711\n", encoding="utf-8")
+    assert cli._port() == 8711

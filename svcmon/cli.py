@@ -23,7 +23,16 @@ class CliError(Exception):
 
 
 def _port() -> int:
-    return int(os.environ.get("SVCMON_PORT", "8700"))
+    """SVCMON_PORT → svcmon.ini [web] port → 8700."""
+    if os.environ.get("SVCMON_PORT"):
+        return int(os.environ["SVCMON_PORT"])
+    import configparser
+    ini = paths.app_dir() / "svcmon.ini"
+    if ini.is_file():
+        cp = configparser.ConfigParser()
+        cp.read(ini, encoding="utf-8")
+        return cp.getint("web", "port", fallback=8700)
+    return 8700
 
 
 def api(method: str, path: str, body=None) -> dict:
@@ -259,18 +268,39 @@ def cmd_secret(a) -> int:
 
 
 def cmd_serve(a) -> int:
+    import threading
+    import webbrowser
+    port = a.port or _port()
+    url = f"http://127.0.0.1:{port}/"
+    os.environ["SVCMON_PORT"] = str(port)
+    try:  # 이미 떠 있으면 브라우저만 연다(exe를 두 번 눌러도 안전)
+        api("GET", "/api/state")
+        if not a.no_browser:
+            webbrowser.open(url)
+        print(f"svcmon이 이미 실행 중입니다: {url}")
+        return 0
+    except (OSError, CliError):
+        pass
     from .web import App, serve
-    serve(App(paths.app_dir(), demo=a.demo, port=a.port), port=a.port)
+    app = App(paths.app_dir(), demo=a.demo, port=port)
+    if not a.no_browser:
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    serve(app, port=port)
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="svcmon", description="에이전트 없이 SSH로 서버·미들웨어 점검")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p.add_argument("--demo", action="store_true", help="명령 없이 실행할 때: 데모로 시작")
+    p.add_argument("--no-browser", action="store_true", help="명령 없이 실행할 때: 브라우저를 열지 않음")
+    p.add_argument("--port", type=int, default=None)
+    p.set_defaults(fn=cmd_serve)  # 명령 없이 실행(exe 더블클릭) = serve + 브라우저
+    sub = p.add_subparsers(dest="cmd")
 
     s = sub.add_parser("serve", help="웹 대시보드와 5분 점검 실행")
     s.add_argument("--demo", action="store_true")
-    s.add_argument("--port", type=int, default=8700)
+    s.add_argument("--no-browser", action="store_true")
+    s.add_argument("--port", type=int, default=None)
     s.set_defaults(fn=cmd_serve)
 
     s = sub.add_parser("status", help="현황")

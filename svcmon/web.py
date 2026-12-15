@@ -26,9 +26,10 @@ MAX_BODY = 10 * 1024 * 1024
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, msg: str):
+    def __init__(self, status: int, msg: str, extra: dict | None = None):
         super().__init__(msg)
         self.status = status
+        self.extra = extra or {}
 
 
 class App:
@@ -130,6 +131,10 @@ class App:
         else:
             self.local_key.unlink(missing_ok=True)
 
+    def need_vault(self) -> None:
+        if self.vault is None:
+            raise ApiError(423, "잠겨 있습니다. 마스터 비밀번호로 잠금을 푸세요")
+
     def need_unlocked(self) -> None:
         if self.vault is None:
             raise ApiError(423, "잠겨 있습니다. 마스터 비밀번호로 잠금을 푸세요")
@@ -169,8 +174,88 @@ def route(method: str, pattern: str):
 
 @route("GET", "/api/state")
 def _state(app: App, body, q, m):
+    setup = {"vault": app.vault_path.exists(), "assets": len(app.store.assets_all()["hosts"]),
+             "credentials": len(app.vault.names()) if app.vault else None,
+             "tested": any(v["status"] == "ok" for v in app.store.latest("credtest").values())}
     return {"locked": app.locked, "first_run": not app.vault_path.exists(), "demo": app.demo,
-            "inventory_errors": app.inv_errors}
+            "inventory_errors": app.inv_errors, "setup": setup}
+
+
+# ---------- 자산 ----------
+@route("GET", "/api/assets")
+def _assets(app, body, q, m):
+    from .facts import service_version
+    raw = app.store.assets_all()
+    hosts_st, svc_st = app.store.latest("host"), app.store.latest("service")
+    facts, credtest = app.store.latest("facts"), app.store.latest("credtest")
+    for h in raw["hosts"]:
+        n = h["name"]
+        h["status"] = hosts_st[n]["detail"].get("status") if n in hosts_st else None
+        h["overall"] = hosts_st[n]["status"] if n in hosts_st else None
+        h["facts"] = facts[n]["detail"] if n in facts else None
+        h["cred_test"] = {**credtest[n]["detail"], "ts": credtest[n]["ts"]} if n in credtest else None
+    for s in raw["services"]:
+        sid = s["id"]
+        s["status"] = svc_st[sid]["status"] if sid in svc_st else None
+        f = facts.get(s.get("host"), {}).get("detail")
+        svc = app.inv.services.get(sid) if app.inv else None
+        s["version"] = service_version(f, svc) if f and svc else ""
+    return {**raw, "errors": app.inv_errors}
+
+
+@route("POST", "/api/assets")
+def _assets_post(app, body, q, m):
+    app.need_vault()
+    r = assets.apply(app.store, body, dry_run=bool(q.get("dry_run")))
+    if r["errors"]:
+        raise ApiError(400, r["errors"][0], extra={"errors": r["errors"]})
+    app.maybe_reload()
+    return r
+
+
+@route("GET", "/api/export")
+def _export(app, body, q, m):
+    return assets.export(app.store)
+
+
+@route("GET", "/api/map")
+def _map(app, body, q, m):
+    import hashlib
+    from .links import declared_edges
+    if app.inv is None:
+        return {"nodes": [], "edges": [], "fingerprint": ""}
+    inv = app.inv
+    svc_st = app.store.latest("service")
+    nodes = []
+    for s in inv.services.values():
+        h = inv.hosts[s.host]
+        nodes.append({"id": s.id, "kind": "service", "type": s.type, "host": h.name, "ip": h.service_ip or h.ip,
+                      "group": h.group, "purpose": s.purpose, "status": svc_st[s.id]["status"] if s.id in svc_st else "unknown"})
+    for d in inv.devices.values():
+        nodes.append({"id": d.id, "kind": "device", "type": d.type, "host": "", "ip": d.vip or d.address or "",
+                      "group": "", "purpose": "", "status": "unknown"})
+    latest = app.store.latest("edge")
+    edges, seen = [], set()
+    for src, dst in declared_edges(inv):
+        x = latest.get(f"{src}>{dst}", {}).get("detail")
+        edges.append({"src": src, "dst": dst, "declared": True, "observed": bool(x and x.get("observed")),
+                      "probe": x.get("probe") if x else "skipped", "state": x.get("state") if x else "unknown",
+                      "reason": x.get("reason") if x else "아직 연결 점검 안 함", "fw": x.get("fw") if x else None})
+        seen.add((src, dst))
+    ids = {n["id"] for n in nodes}
+    for x in (v["detail"] for v in latest.values()):
+        src, dst = x.get("src", ""), x.get("dst", "")
+        if (src, dst) in seen or x.get("declared") or dst not in ids:
+            continue
+        if src.startswith("host:") and src[5:] in inv.hosts and src not in ids:
+            h = inv.hosts[src[5:]]
+            nodes.append({"id": src, "kind": "host", "type": "host", "host": h.name, "ip": h.ip, "group": h.group,
+                          "purpose": "", "status": "unknown"})
+            ids.add(src)
+        if src in ids:
+            edges.append({k: x.get(k) for k in ("src", "dst", "declared", "observed", "probe", "state", "reason", "fw")})
+    fp = hashlib.sha1(json.dumps([nodes, edges], sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return {"nodes": nodes, "edges": edges, "fingerprint": fp}
 
 
 @route("POST", "/api/setup")
@@ -369,16 +454,51 @@ def _cred_refs(app: App) -> dict[str, int]:
 
 @route("GET", "/api/credentials")
 def _creds(app, body, q, m):
-    app.need_unlocked()
+    app.need_vault()
     refs = _cred_refs(app)
     names = app.vault.names()
-    items = [{"name": n, **app.vault.info(n), "refs": refs.get(n, 0)} for n in names]
+    inv = app.inv
+    def users(n):
+        if inv is None:
+            return [], []
+        return ([h.name for h in inv.hosts.values() if n in (h.credential, h.sudo_credential)],
+                [s.id for s in inv.services.values() if s.db and s.db.credential == n])
+    items = []
+    for n in names:
+        hs, ss = users(n)
+        items.append({"name": n, **app.vault.info(n), "refs": refs.get(n, 0), "hosts": hs, "services": ss})
     return {"items": items, "missing_names": sorted(n for n in refs if n not in names)}
+
+
+@route("POST", "/api/credentials/import")
+def _cred_import(app, body, q, m):
+    """name,user,password 열의 CSV 텍스트(머리줄 있음). 비밀번호는 금고에만 들어간다."""
+    import csv
+    import io
+    app.need_vault()
+    rows = list(csv.DictReader(io.StringIO(str(body.get("csv", "")))))
+    if rows and "name" not in rows[0]:
+        raise ApiError(400, "첫 줄은 name,user,password 머리줄이어야 합니다")
+    saved = 0
+    for r in rows:
+        name = (r.get("name") or "").strip()
+        if not name:
+            continue
+        if not ID_RE.match(name):
+            raise ApiError(400, f"이름은 영문·숫자·_.- 만 쓸 수 있습니다: {name}")
+        old = app.vault.get(name)
+        app.vault.set(name, Credential((r.get("user") or "").strip() or (old.user if old else ""),
+                                       r.get("password") or (old.password if old else None),
+                                       old.key_text if old else None, old.key_pass if old else None))
+        if app.executor is not None:
+            app.executor.unblock(name)
+        saved += 1
+    return {"saved": saved}
 
 
 @route("POST", "/api/credentials")
 def _cred_set(app, body, q, m):
-    app.need_unlocked()
+    app.need_vault()
     name = str(body.get("name", ""))
     if not ID_RE.match(name):
         raise ApiError(400, "이름은 영문·숫자·_.- 만 쓸 수 있습니다")
@@ -393,7 +513,7 @@ def _cred_set(app, body, q, m):
 
 @route("POST", "/api/credentials/delete")
 def _cred_del(app, body, q, m):
-    app.need_unlocked()
+    app.need_vault()
     app.vault.delete(str(body.get("name", "")))
     return {"ok": True}
 
@@ -408,6 +528,8 @@ def _cred_test(app, body, q, m):
     hosts = [h.name for h in app.inv.hosts.values() if h.credential == name and h.os != "windows"][:3]
     app.executor.unblock(name)  # 사람이 직접 시험하는 것이므로 한 번 더 시도한다
     res = app.executor.run_many([(h, render(PING, {}), False) for h in hosts])
+    for r in res:  # 자산 화면의 "마지막 접속 시험" 열
+        app.store.put_result("credtest", r.host, "ok" if r.ok else "fail", {"result": "ok" if r.ok else r.error, "credential": name})
     return {"results": {r.host: ("ok" if r.ok else r.error) for r in res}}
 
 
@@ -468,7 +590,7 @@ def handle(app: App, method: str, path: str, headers: dict, body: bytes) -> tupl
                     raise ApiError(400, "JSON 객체가 필요합니다")
                 return 200, fn(app, data, q, mt), "application/json"
             except ApiError as e:
-                return e.status, {"error": str(e)}, "application/json"
+                return e.status, {"error": str(e), **e.extra}, "application/json"
             except json.JSONDecodeError:
                 return 400, {"error": "JSON 형식 오류"}, "application/json"
             except Exception as e:  # 서버가 죽지 않게 하고 원인은 응답에 남긴다(비밀 값은 다루지 않음)

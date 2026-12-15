@@ -211,3 +211,79 @@ def test_domains_api_lists_last_cause(unlocked_app):
     d = handle(unlocked_app, "GET", "/api/domains", H, b"")[1]["domains"][0]
     assert d["name"] == "minwon.example.go.kr" and d["entry"] == "waf-ext" and d["was"] == []
     assert d["last"]["status"] == "fail" and d["last"]["cause_node"] == "was01-portal" and d["last"]["ts"]
+
+
+def test_assets_get_and_post(unlocked_app):
+    a = handle(unlocked_app, "GET", "/api/assets", H, b"")[1]
+    assert {h["name"] for h in a["hosts"]} == {"was01", "db01", "web01", "web02"} and a["errors"] == []
+    st, r, _ = handle(unlocked_app, "POST", "/api/assets", H, j({"hosts": [{"name": "was01", "memo": "메모2"}]}))
+    assert st == 200 and r["updated"] == 1
+    assert next(h for h in handle(unlocked_app, "GET", "/api/assets", H, b"")[1]["hosts"] if h["name"] == "was01")["memo"] == "메모2"
+
+
+def test_assets_post_rejects_invalid(unlocked_app):
+    st, r, _ = handle(unlocked_app, "POST", "/api/assets", H, j({"hosts": [{"name": "was01", "ip": "bad"}]}))
+    assert st == 400 and r["errors"] and "ip" in r["error"]
+
+
+def test_assets_post_needs_unlock(app):
+    assert handle(app, "POST", "/api/assets", H, j({"hosts": [{"name": "was01", "memo": "x"}]}))[0] == 423
+
+
+def test_assets_show_status_facts_version_and_credtest(unlocked_app):
+    handle(unlocked_app, "POST", "/api/status/run", H, b"{}")
+    unlocked_app.store.put_result("facts", "was01", "ok", {"os": "SunOS 5.10", "tomcat": {"/app/tomcat_portal": "9.0.80"}, "java": {}})
+    unlocked_app.store.put_result("credtest", "was01", "ok", {"result": "ok", "credential": "sol-ssh"})
+    a = handle(unlocked_app, "GET", "/api/assets", H, b"")[1]
+    was01 = next(h for h in a["hosts"] if h["name"] == "was01")
+    assert was01["status"] == "ok" and was01["facts"]["os"] == "SunOS 5.10" and was01["cred_test"]["result"] == "ok"
+    assert next(s for s in a["services"] if s["id"] == "was01-portal")["version"] == "9.0.80"
+
+
+def test_export(unlocked_app):
+    assert {h["name"] for h in handle(unlocked_app, "GET", "/api/export", H, b"")[1]["hosts"]} >= {"was01"}
+
+
+def test_map_includes_unchecked_declared_edges(unlocked_app):
+    m = handle(unlocked_app, "GET", "/api/map", H, b"")[1]
+    ids = {n["id"] for n in m["nodes"]}
+    assert {"was01-portal", "db01-tibero", "waf-ext", "l4-minwon"} <= ids
+    n = next(x for x in m["nodes"] if x["id"] == "was01-portal")
+    assert n["host"] == "was01" and n["ip"] == "10.1.2.11" and n["group"] == "민원업무" and n["kind"] == "service"
+    e = next(x for x in m["edges"] if x["src"] == "was01-portal" and x["dst"] == "db01-tibero")
+    assert e["state"] == "unknown" and e["declared"] is True
+
+
+def test_map_fingerprint_stable_when_only_ts_changes(unlocked_app):
+    unlocked_app.store.put_result("edge", "was01-portal>db01-tibero", "ok", {"src": "was01-portal", "dst": "db01-tibero",
+                                  "declared": True, "observed": True, "probe": "ok", "state": "ok", "reason": "", "fw": None})
+    f1 = handle(unlocked_app, "GET", "/api/map", H, b"")[1]["fingerprint"]
+    unlocked_app.store.put_result("edge", "was01-portal>db01-tibero", "ok", {"src": "was01-portal", "dst": "db01-tibero",
+                                  "declared": True, "observed": True, "probe": "ok", "state": "ok", "reason": "", "fw": None})
+    assert handle(unlocked_app, "GET", "/api/map", H, b"")[1]["fingerprint"] == f1
+    unlocked_app.store.put_result("edge", "was01-portal>db01-tibero", "broken", {"src": "was01-portal", "dst": "db01-tibero",
+                                  "declared": True, "observed": False, "probe": "timeout", "state": "broken", "reason": "x", "fw": None})
+    m = handle(unlocked_app, "GET", "/api/map", H, b"")[1]
+    assert m["fingerprint"] != f1
+    assert next(x for x in m["edges"] if x["src"] == "was01-portal")["state"] == "broken"
+
+
+def test_credentials_import_csv_and_hosts(unlocked_app):
+    st, r, _ = handle(unlocked_app, "POST", "/api/credentials/import", H,
+                      j({"csv": "name,user,password\nops-ssh,hong,p1\nsol-ssh,kim,p2\n,,\n"}))
+    assert st == 200 and r["saved"] == 2
+    items = {i["name"]: i for i in handle(unlocked_app, "GET", "/api/credentials", H, b"")[1]["items"]}
+    assert items["ops-ssh"]["user"] == "hong" and set(items["ops-ssh"]["hosts"]) == {"db01", "web01", "web02"}
+    assert "p1" not in json.dumps(items)
+    assert handle(unlocked_app, "POST", "/api/credentials/import", H, j({"csv": "name,user\nx,y\n"}))[1]["saved"] == 1
+
+
+def test_credentials_test_records_result(unlocked_app):
+    handle(unlocked_app, "POST", "/api/credentials", H, j({"name": "ops-ssh", "user": "u", "password": "p"}))
+    handle(unlocked_app, "POST", "/api/credentials/test", H, j({"name": "ops-ssh"}))
+    assert unlocked_app.store.latest("credtest")["db01"]["status"] == "ok"
+
+
+def test_state_setup_counts(app):
+    s = handle(app, "GET", "/api/state", H, b"")[1]["setup"]
+    assert s == {"vault": False, "assets": 4, "credentials": None, "tested": False}
