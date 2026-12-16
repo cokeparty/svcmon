@@ -5,7 +5,7 @@
 
 ## 먼저 지킬 규칙
 
-- `data/vault.enc`, `data/local.key`를 읽거나 열거나 복호화하지 않는다. 비밀번호가 필요하면 사람에게 대시보드 "계정" 화면에서 넣어 달라고 한다.
+- `data/vault.enc`, `data/local.key`를 읽거나 열거나 복호화하지 않는다. 비밀번호가 필요하면 사람에게 대시보드에서 그 서버를 눌러 "접속 계정"에 넣어 달라고 한다(여러 대는 자산 표에서 골라 한 번에).
 - 승인 API(`/api/requests/<id>/approve`)를 부르지 않는다. 승인은 사람이 대시보드에서 마스터 비밀번호로 한다.
 - `actions/` 폴더를 고치지 않는다. 자동 조치 목록은 사람이 관리한다.
 - `checks/`에 파일을 쓰지 않는다. `checks/`의 스크립트는 사람이 검토한 것이라 승인 없이 돈다. 새 스크립트는 `drafts/`에 쓰고 `darkfish run drafts/<파일>`로 승인을 받는다.
@@ -68,12 +68,22 @@ AI는 회사 자산 데이터(API 응답·엑셀 등)를 아래 형식 JSON으�
   값을 `null`로 주면 그 필드를 지운다. 항목에 `"_delete": true`를 주면 그 항목을 지운다. 웹에서 적은 메모·용도는 필드를 주지 않으면 보존된다.
 - 반영 전에 전체 자산을 검사한다. 오류가 하나라도 있으면 아무것도 바뀌지 않고 종료 코드 2와 `errors`가 나온다. 먼저 `--dry-run`으로 확인한다.
 - 필드:
-  - `hosts`: name, ip(SSH용), os(linux|solaris10|windows), credential(계정 이름), sudo_credential, port, group, memo, legacy_algos, service_ip
-  - `services`: id, host, type(tomcat|python|nginx|apache|iis|postgres|oracle|tibero), ports, home(톰캣은 CATALINA_BASE 필수),
+  - `hosts`: name, ip(SSH용), os(linux|solaris10|windows, 모르면 생략: 첫 점검 때 uname으로 채움), credential·sudo_credential(넣지 않는다: 사람이 화면에서 계정을 넣으면 자동으로 정해짐), port, group, memo, legacy_algos, service_ip
+  - `services`: id, host, type(tomcat|python|nginx|apache|iis|postgres|oracle|tibero), ports, home(톰캣 CATALINA_BASE, 모르면 생략: 포트로 찾아 채움),
     health_url(있어야 "완전 정상"까지 확인), log_files, config_files, purpose, connects_to, match(python 프로세스 패턴), db(credential, sid, dbname, port, env)
   - `devices`: id, type(waf|l4), address 또는 vip(host:port), members, connects_to
   - `domains`: name, entry(첫 노드 id), was(처리 WAS id 목록, entry에서 이어져 있어야 함), expect_ip, url_path, dns_server, probe_from
 - 값에는 셸 특수문자를 넣을 수 없다(검사가 막는다). 비밀번호는 자산에 절대 넣지 않는다(계정 이름만).
+- 회사 서비스 표(열: No, 서비스명, 도메인, 환경, WAS·DB·WEB 대수, WEB, WAS 호스트/IP/포트/엔진, DB 호스트/DB명/IP/포트/엔진) 읽는 법.
+  표 형식은 바뀔 수 있으니 열 이름을 보고 맞춘다.
+  - 한 줄이 "도메인 → WEB → WAS → DB" 경로 하나다. WAS나 DB가 2대 이상이면 같은 서비스가 여러 줄로 나온다. 같은 도메인의 줄을 합친다.
+  - `서비스명` → 그 서버·서비스의 `group`과 `purpose`. `도메인` → domains.name, `was`에는 그 도메인의 WAS 서비스 id를 모두 넣는다.
+  - `WEB` 칸 `pirproxy01 (203.246.184.198:443)` → 서버 pirproxy01(ip 203.246.184.198)와 WEB 서비스(포트 443).
+    엔진을 모르면 type은 nginx로 두고 purpose에 "웹 프록시(엔진 미상)"라고 적는다. 도메인의 entry는 이 WEB 서비스다.
+  - `(직접 노출)`이면 WEB이 없고, 도메인 entry가 WAS 서비스다. `(연결 WAS 없음)`, `(DB 연결 없음)`은 그 부분을 만들지 않는다.
+  - WAS 엔진 `tomcat 8.5.78` → type tomcat(버전은 버전 확인으로 채워짐). DB 엔진 `EPAS` → postgres, `oracle 11g` → oracle, `tibero` → tibero. DB명은 db.dbname(Oracle·Tibero는 db.sid).
+  - 서비스 id는 `<호스트>-<종류>`(예: ppibpmwas01-tomcat). 같은 호스트에 같은 종류가 둘이면 포트를 붙인다(…-tomcat-8080).
+  - connects_to: WEB → WAS, WAS → DB. 같은 서버·서비스는 여러 서비스(도메인)에서 공유되니 중복으로 만들지 않는다.
 - 예시: `inventory.example/`(YAML도 import 가능). 회사 원본 데이터 파일은 작업이 끝나면 지운다.
 
 ## 점검 스크립트 쓰는 법 (AI는 `drafts/<이름>.sh`에 쓰고, 사람이 검토 후 `checks/<linux|solaris|common>/`로 옮김)
@@ -97,5 +107,7 @@ main() {
 
 - 시험: `.venv/Scripts/python -m pytest -q` (Git Bash가 있으면 sh 스크립트 시험도 돈다)
 - 화면 확인: `darkfish --demo` (데모 자산과 가짜 서버 출력은 `demo/`, 다시 만들기 `python demo/make_demo.py`)
+- 화면 소스는 `web/`(React + Vite, 표는 AG Grid, 지도는 React Flow + ELK). 고친 뒤 `cd web && npm run build` → `darkfish/static/`에 결과가 써진다(이 폴더는 손으로 고치지 않는다).
+  개발 중에는 `npm run dev`(http://localhost:5190, API는 127.0.0.1:8701의 데모 서버로 넘김).
 - exe 빌드: `.venv/Scripts/pyinstaller darkfish.spec --noconfirm` → `dist/darkfish.exe`. 배포할 때는 exe와 함께
   `checks/`, `actions/`, `data/darkfish.db`(자산), `data/vault.enc`, `data/known_hosts`를 넘기고, `data/local.key`는 빼고 넘긴다.

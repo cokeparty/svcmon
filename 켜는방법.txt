@@ -19,9 +19,9 @@ darkfish.exe를 더블클릭합니다. 브라우저가 열립니다(http://127.0
  (1) 마스터 비밀번호 정하기 — 계정 금고를 여는 비밀번호. 잊으면 저장한 계정을 복구할 수 없습니다.
  (2) 자산 넣기 — 자산 화면에서 "추가", 또는 AI(Claude Code)에게
      "회사 자산 데이터를 CLAUDE.md 형식으로 바꿔 darkfish assets import로 넣어 줘"라고 시킵니다.
- (3) 계정 넣기 — 계정 화면에서 SSH·sudo·DB 계정 저장(CSV 붙여 넣기 가능).
-     자산 화면에서 서버를 골라 "접속 계정 지정".
- (4) 접속 시험 — 계정 화면에서 "연결 시험".
+ (3) 계정 넣기 — 자산 표에서 서버를 골라(여러 대 가능) 사용자·비밀번호를 넣습니다.
+     서버를 누르면 나오는 패널에서도 넣을 수 있습니다. DB 계정은 DB 서비스에서 넣습니다.
+ (4) 접속 시험 — 서버 패널에서 "연결 시험".
 
 그다음부터는 5분마다 자동 점검됩니다. 연결 점검·도메인 진단·DB 점검은 버튼으로 합니다.
 화면 오른쪽 위 ?를 누르면 상태 단어의 뜻과 사용법이 나옵니다.
@@ -46,6 +46,7 @@ Python 3.12 필요.
     .venv\Scripts\pip install "paramiko>=3.4,<4" ruamel.yaml dnspython pg8000 pytest pyinstaller
     .venv\Scripts\python -m darkfish --demo                (실행)
     .venv\Scripts\python -m pytest -q                    (시험)
+    cd web && npm install && npm run build && cd ..        (화면 빌드: Node.js 필요)
     .venv\Scripts\pyinstaller darkfish.spec --noconfirm    (exe 빌드 → dist\darkfish.exe)
 주의: paramiko는 반드시 3.x (4.x 이상은 Solaris 10 SSH 방식을 지원하지 않음).
 회사망 첫 시험 순서는 docs\smoke-test.md 를 보세요.

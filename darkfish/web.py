@@ -249,7 +249,7 @@ def _map(app, body, q, m):
     nodes = []
     for s in inv.services.values():
         h = inv.hosts[s.host]
-        nodes.append({"id": s.id, "kind": "service", "type": s.type, "host": h.name, "ip": h.service_ip or h.ip,
+        nodes.append({"id": s.id, "kind": "service", "type": s.type, "host": h.name, "ip": h.service_ip or h.ip, "ports": list(s.ports),
                       "group": h.group, "purpose": s.purpose, "status": svc_st[s.id]["status"] if s.id in svc_st else "unknown"})
     for d in inv.devices.values():
         nodes.append({"id": d.id, "kind": "device", "type": d.type, "host": "", "ip": d.vip or d.address or "",
@@ -603,6 +603,37 @@ def _host_account(app, body, q, m):
             app.executor.unblock(n)
     app.maybe_reload()
     return {"credential": cred, "sudo_credential": sudo}
+
+
+@route("POST", "/api/hosts/test")
+def _host_test(app, body, q, m):
+    """서버 패널의 연결 시험: 계정으로 접속해 본다(OS를 모르면 uname으로)."""
+    app.need_unlocked()
+    name = str(body.get("host", ""))
+    if name not in app.inv.hosts:
+        raise ApiError(400, "자산에 없는 서버입니다")
+    h = app.inv.hosts[name]
+    if h.credential:
+        app.executor.unblock(h.credential)  # 사람이 직접 시험하는 것이므로 한 번 더 시도한다
+    if h.os == "windows":
+        result = "no_ssh"
+    elif h.os:
+        r = app.executor.run(name, render(PING, {}), False)
+        result = "ok" if r.ok else r.error
+    else:
+        os, r = app.executor.detect_os(name)
+        result = "ok" if os else r.error
+        if os:
+            assets.apply(app.store, {"hosts": [{"name": name, "os": os}]})
+    app.store.put_result("credtest", name, "ok" if result == "ok" else "fail", {"result": result, "credential": h.credential})
+    return {"result": result}
+
+
+@route("POST", "/api/lock")
+def _lock(app, body, q, m):
+    app.vault = None
+    app.executor = None
+    return {"ok": True}
 
 
 @route("POST", "/api/services/account")

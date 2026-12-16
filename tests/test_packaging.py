@@ -19,10 +19,12 @@ def test_claude_md_mentions_rules():
 
 
 def test_dashboard_guards_double_approval_and_reports_killed():
-    js = (ROOT / "darkfish/static/app.js").read_text(encoding="utf-8")
-    assert "submitBtn.disabled = true" in js            # 승인 버튼 두 번 누르기 방지
-    assert "hasTypedPassword()" in js                    # 입력 중인 비밀번호를 30초 새로고침이 지우지 않게
-    assert "r.detail.killed" in js and "auth_blocked" in js
+    src = ROOT / "web" / "src"
+    req = (src / "Requests.jsx").read_text(encoding="utf-8")
+    assert "disabled={busy}" in req                        # 승인 버튼 두 번 누르기 방지
+    assert "typing()" in (src / "App.jsx").read_text(encoding="utf-8")  # 입력 중이면 30초 새로고침을 건너뜀
+    panel = (src / "Panel.jsx").read_text(encoding="utf-8")
+    assert "r.detail.killed" in panel and "auth_blocked" in (src / "words.js").read_text(encoding="utf-8")
 
 
 def test_example_inventory_is_valid():

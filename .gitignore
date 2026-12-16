@@ -8,3 +8,4 @@ __pycache__/
 .superpowers/
 *.pyc
 .pytest_cache/
+web/node_modules/

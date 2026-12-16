@@ -388,3 +388,16 @@ def test_service_db_account(unlocked_app):
     svc = next(s for s in handle(unlocked_app, "GET", "/api/assets", H, b"")[1]["services"] if s["id"] == "db01-tibero")
     assert svc["db"]["credential"] == "db-ro" and svc["db"]["env"]["TB_SID"] == "TIBERO" and svc["account"]["user"] == "ro"
     assert handle(unlocked_app, "POST", "/api/services/account", H, j({"service": "web01-nginx", "user": "a", "password": "b"}))[0] == 400
+
+
+def test_host_test_records_result(unlocked_app):
+    handle(unlocked_app, "POST", "/api/hosts/account", H, j({"hosts": ["db01"], "user": "u", "password": "p"}))
+    unlocked_app.executor = FakeExecutor(ALL_OK)  # 자산이 바뀌면 실행기를 새로 만들므로 시험용 가짜를 다시 끼운다
+    r = handle(unlocked_app, "POST", "/api/hosts/test", H, j({"host": "db01"}))[1]
+    assert r["result"] == "ok" and unlocked_app.store.latest("credtest")["db01"]["status"] == "ok"
+    assert handle(unlocked_app, "POST", "/api/hosts/test", H, j({"host": "nohost"}))[0] == 400
+
+
+def test_lock(unlocked_app):
+    assert handle(unlocked_app, "POST", "/api/lock", H, b"{}")[0] == 200
+    assert handle(unlocked_app, "GET", "/api/state", H, b"")[1]["locked"] is True
