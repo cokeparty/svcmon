@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -30,6 +32,7 @@ class HostCheck:
     zombies: list[Proc] = field(default_factory=list)
     secs: float = 0.0
     reasons: list[str] = field(default_factory=list)
+    detected_os: str | None = None
 
 
 def _collect_job(inv: Inventory, checks_dir: Path, name: str) -> tuple[str, str, bool]:
@@ -40,13 +43,37 @@ def _collect_job(inv: Inventory, checks_dir: Path, name: str) -> tuple[str, str,
 
 
 def _has_dup(inv: Inventory, name: str, c: Collect) -> bool:
-    return any(s.type == "tomcat" and len(match_procs(s, c.procs)) >= 2 for s in inv.services_on(name))
+    # 톰캣 home을 모르는 서버도 포트 주인(owners)으로 어느 톰캣인지 찾아야 한다
+    return any(s.type == "tomcat" and (s.home is None or len(match_procs(s, c.procs)) >= 2) for s in inv.services_on(name))
+
+
+def _catalina_base(args: str) -> str | None:
+    m = re.search(r"-Dcatalina\.base=(\S+)", args)
+    return m.group(1).rstrip("/") if m else None
+
+
+def _detect_os(inv: Inventory, executor, names: list[str], out: dict) -> None:
+    """OS가 비어 있는 서버는 먼저 uname으로 알아내 inv를 고친다. 실패하면 그 실패가 서버 상태다."""
+    if not names:
+        return
+    with ThreadPoolExecutor(max_workers=min(30, len(names))) as pool:
+        for name, (os, r) in zip(names, pool.map(executor.detect_os, names)):
+            if os:
+                inv.hosts[name] = replace(inv.hosts[name], os=os)
+            else:
+                status = r.error if r.error in ("nocred", "hostkey_changed", "auth_blocked") else "fail"
+                out[name] = HostCheck(name, status, r.error, None, secs=r.secs,
+                                      reasons=[f"OS 확인 실패: {ERROR_TEXT.get(r.error, r.error)}"])
 
 
 def check_hosts(inv: Inventory, executor, checks_dir: Path, host_names: list[str]) -> dict[str, HostCheck]:
     out: dict[str, HostCheck] = {}
+    unknown = [n for n in host_names if not inv.hosts[n].os]
+    _detect_os(inv, executor, unknown, out)
     jobs = []
     for name in host_names:
+        if name in out:
+            continue
         if inv.hosts[name].os == "windows":
             out[name] = HostCheck(name, "external", None, None)
         else:
@@ -62,7 +89,8 @@ def check_hosts(inv: Inventory, executor, checks_dir: Path, host_names: list[str
         by_pid = {p.pid: p for p in c.procs}
         reasons = [f"좀비 프로세스 PID {p.pid} (부모 {p.ppid}: {by_pid[p.ppid].args[:80] if p.ppid in by_pid else '?'})"
                    for p in z]
-        out[r.host] = HostCheck(r.host, "warn" if z else "ok", None, c, z, r.secs, reasons)
+        out[r.host] = HostCheck(r.host, "warn" if z else "ok", None, c, z, r.secs, reasons,
+                                detected_os=inv.hosts[r.host].os if r.host in unknown else None)
 
     # 중복 톰캣이 있는 서버만 포트 보유 PID를 sudo로 추가 확인
     owner_jobs = []
@@ -121,7 +149,23 @@ def check_services(inv: Inventory, hostchecks: dict[str, HostCheck], probe_mod=p
             out[svc.id] = SvcCheck(svc.id, "unknown", [f"서버 점검 불가: {ERROR_TEXT.get(hc.error, hc.error)}"])
             continue
         c = hc.collect
-        sc = judge(svc, match_procs(svc, c.procs), c.listens, c.health.get(svc.health_url) if svc.health_url else None)
+        matched = match_procs(svc, c.procs)
+        found_home = None
+        if svc.type == "tomcat" and svc.home is None:
+            cands = [p for p in c.procs if "java" in p.args and _catalina_base(p.args)]
+            pids = {c.owners[p] for p in svc.ports if p in c.owners}
+            if pids:
+                matched = [p for p in cands if p.pid in pids]
+            elif c.owners:
+                matched = []  # 서비스 포트를 쥔 프로세스가 없다
+            elif len(cands) == 1:
+                matched = cands
+            elif cands:
+                out[svc.id] = SvcCheck(svc.id, "unknown", ["톰캣 경로(home)를 알 수 없음: 같은 서버에 톰캣이 여럿인데 포트 주인을 확인하지 못함"])
+                continue
+            found_home = _catalina_base(matched[0].args) if matched else None
+        sc = judge(svc, matched, c.listens, c.health.get(svc.health_url) if svc.health_url else None)
+        sc.detected_home = found_home
         if sc.dup:
             if c.owner_unavailable and not c.owners:
                 sc.reasons.append("포트 보유 확인 불가")
@@ -145,6 +189,7 @@ def run_light(inv: Inventory, executor, store, checks_dir: Path, probe_mod=probe
         hc = hcs.get(svc.host)
         la = hc.collect.listen_addrs if hc and hc.collect else {}
         services[sid] = {"status": sc.status, "reasons": sc.reasons, "pids": sc.pids, "dup": sc.dup, "host": svc.host,
+                         "detected_home": sc.detected_home,
                          "verified": sc.verified, "listen_addrs": {str(p): sorted(la[p]) for p in svc.ports if p in la},
                          "type": svc.type, "purpose": svc.purpose, "ports": list(svc.ports),
                          "action": "dedupe-tomcat" if sc.dup else None}  # 조치 가능 표시만, 실행은 호출 시에만
@@ -159,6 +204,6 @@ def run_light(inv: Inventory, executor, store, checks_dir: Path, probe_mod=probe
         summary[worst] += 1
         hosts[name] = {"status": hc.status, "overall": worst, "error": hc.error, "reasons": hc.reasons,
                        "secs": hc.secs, "os": h.os, "ip": h.ip, "group": h.group, "memo": h.memo,
-                       "addrs": sorted(hc.collect.addrs) if hc.collect else []}
+                       "addrs": sorted(hc.collect.addrs) if hc.collect else [], "detected_os": hc.detected_os}
         store.put_result("host", name, worst, hosts[name])
     return {"ts": ts, "hosts": hosts, "services": services, "summary": summary}

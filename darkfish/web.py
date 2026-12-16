@@ -144,7 +144,17 @@ class App:
     def run_light_now(self) -> dict:
         self.need_unlocked()
         with self.check_lock:
-            return run_light(self.inv, self.executor, self.store, self.checks_dir, self.probe_mod)
+            rep = run_light(self.inv, self.executor, self.store, self.checks_dir, self.probe_mod)
+        self.save_detected(rep)
+        return rep
+
+    def save_detected(self, rep: dict) -> None:
+        """원본 자산에 없던 OS·톰캣 home을 점검으로 알아냈으면 자산에 채운다."""
+        hosts = [{"name": n, "os": h["detected_os"]} for n, h in rep["hosts"].items() if h.get("detected_os")]
+        svcs = [{"id": s, "home": v["detected_home"]} for s, v in rep["services"].items() if v.get("detected_home")]
+        if hosts or svcs:
+            assets.apply(self.store, {k: v for k, v in (("hosts", hosts), ("services", svcs)) if v})
+            self.maybe_reload()
 
     def run_links_now(self) -> dict:
         from .links import run_links

@@ -11,7 +11,7 @@ DEVICE_TYPES = ("waf", "l4")
 class Host:
     name: str
     ip: str
-    os: str
+    os: str  # linux | solaris10 | windows | "" (모름: 첫 점검 때 알아냄)
     port: int = 22
     credential: str | None = None
     sudo_credential: str | None = None

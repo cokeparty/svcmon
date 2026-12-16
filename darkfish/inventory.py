@@ -103,13 +103,13 @@ def _parse_items(raw: dict[str, list[tuple[str, dict]]], errs: list[str]) -> tup
             bad(fname, "host", name, f"ip 형식 오류: {d.get('ip')!r}")
         if d.get("service_ip") is not None and not _is_ip(d.get("service_ip")):
             bad(fname, "host", name, "service_ip 형식 오류")
-        if d.get("os") not in OSES:
+        if d.get("os") not in OSES + ("", None):  # 비어 있으면 첫 점검 때 uname으로 알아낸다
             bad(fname, "host", name, f"os 값은 {OSES} 중 하나: {d.get('os')!r}")
         for k in ("credential", "sudo_credential"):
             chk(fname, "host", name, k, d.get(k), ID_RE)
         chk_ports(fname, "host", name, [d.get("port", 22)])
         inv.hosts[name] = Host(
-            name=name, ip=str(d.get("ip")), os=str(d.get("os")), port=int(d.get("port", 22) or 22),
+            name=name, ip=str(d.get("ip")), os=str(d.get("os") or ""), port=int(d.get("port", 22) or 22),
             credential=d.get("credential"), sudo_credential=d.get("sudo_credential"),
             legacy_algos=bool(d.get("legacy_algos", False)), service_ip=d.get("service_ip"),
             group=str(d.get("group", "") or ""), memo=str(d.get("memo", "") or ""),
@@ -127,9 +127,6 @@ def _parse_items(raw: dict[str, list[tuple[str, dict]]], errs: list[str]) -> tup
         if d.get("type") not in SVC_TYPES:
             bad(fname, "service", sid, f"type 값은 {SVC_TYPES} 중 하나: {d.get('type')!r}")
         chk(fname, "service", sid, "home", d.get("home"), PATH_RE)
-        if d.get("type") == "tomcat" and not d.get("home"):
-            # home(CATALINA_BASE)이 없으면 다른 톰캣 인스턴스까지 중복으로 오판해 죽일 수 있다
-            bad(fname, "service", sid, "tomcat은 home(CATALINA_BASE)이 필요합니다")
         if d.get("match") is not None:
             try:
                 re.compile(str(d["match"]))

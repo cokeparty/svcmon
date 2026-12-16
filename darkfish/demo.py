@@ -26,6 +26,11 @@ class DemoExecutor:
     def run_many(self, jobs, workers: int = 30, timeout: float | None = None) -> list[RunResult]:
         return [self.run(*j) for j in jobs]
 
+    def detect_os(self, host: str):
+        # 데모: 출력 파일이 있으면 linux로 본다(was01·was43처럼 solaris 데모는 자산에 os가 적혀 있다)
+        ok = (self.outputs_dir / f"{host}.collect.txt").is_file()
+        return ("linux" if ok else None), RunResult(host, ok, 0 if ok else None, "", None if ok else "timeout", 0.05)
+
     def accept_new_hostkey(self, host: str) -> None:
         self.accepted.append(host)
 

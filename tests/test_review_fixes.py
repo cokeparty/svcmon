@@ -54,10 +54,11 @@ def test_scripts_prefer_posix_tools_and_solaris_sudo_path():
 
 
 # C3: home 없는 톰캣은 아무 톰캣이나 중복으로 보고 죽일 수 있다
-def test_tomcat_requires_home(tmp_path):
+def test_tomcat_home_optional_now(tmp_path):
+    # 3차: 원본 자산에 home이 없어 비워 둘 수 있다(포트로 찾아 채움). 중복 정리는 여전히 home 없으면 거부한다
     write(tmp_path, "hosts.yaml", "hosts:\n - {name: h1, ip: 10.0.0.1, os: linux}\n")
     write(tmp_path, "services.yaml", "services:\n - {id: s1, host: h1, type: tomcat, ports: [8080]}\n")
-    assert any("home" in e for e in check_inventory(tmp_path))
+    assert check_inventory(tmp_path) == []
 
 
 def test_dedupe_refuses_without_home(store):

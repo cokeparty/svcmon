@@ -155,7 +155,7 @@ def attach_fw(inv: Inventory, executor, checks_dir: Path, edges: list[Edge], tim
 
 def run_links(inv: Inventory, executor, store, checks_dir: Path, probe_mod=probe) -> dict:
     ts = time.time()
-    ssh_hosts = [h.name for h in inv.hosts.values() if h.os != "windows"]
+    ssh_hosts = [h.name for h in inv.hosts.values() if h.os in ("linux", "solaris10")]
 
     def job(host, name, params=None):
         s = load_script(checks_dir, name, inv.hosts[host].os)

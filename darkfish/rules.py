@@ -16,6 +16,7 @@ class SvcCheck:
     pids: list[int] = field(default_factory=list)
     dup: bool = False
     verified: list[str] = field(default_factory=list)  # 실제로 확인한 항목: process, port, health
+    detected_home: str | None = None  # 자산에 톰캣 home이 없어 포트로 찾아낸 CATALINA_BASE
 
 
 def _tomcat(svc: Service, p: Proc) -> bool:

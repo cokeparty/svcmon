@@ -106,7 +106,7 @@ def explain_many(inv: Inventory, executor, checks_dir: Path, targets: list[tuple
     hosts = sorted({h for h, _ in targets})
     jobs = []
     for h in hosts:
-        if inv.hosts[h].os == "windows":
+        if inv.hosts[h].os not in ("linux", "solaris10"):
             continue
         s = load_script(checks_dir, "fwinfo", inv.hosts[h].os)
         jobs.append((h, render(s, {}), s.needs_sudo))
@@ -115,8 +115,8 @@ def explain_many(inv: Inventory, executor, checks_dir: Path, targets: list[tuple
         got[r.host] = parse_records(r.out) if r.ok else None
         errs[r.host] = r.error
     for h, port in targets:
-        if inv.hosts[h].os == "windows":
-            out[(h, port)] = _r("fw_unknown", f"{h}: 대상 서버 방화벽 조회 불가(Windows)")
+        if inv.hosts[h].os not in ("linux", "solaris10"):
+            out[(h, port)] = _r("fw_unknown", f"{h}: 대상 서버 방화벽 조회 불가({'Windows' if inv.hosts[h].os == 'windows' else 'OS 미확인'})")
             continue
         c = got.get(h)
         if c is None and errs.get(h) not in (None, "sudo"):

@@ -37,7 +37,7 @@ def classify_process(args: str) -> tuple[str, str | None] | None:
 
 
 def discover(inv: Inventory, executor, checks_dir: Path, host_names: list[str], pfiles: bool = False) -> list[dict]:
-    names = [h for h in host_names if inv.hosts[h].os != "windows"]
+    names = [h for h in host_names if inv.hosts[h].os in ("linux", "solaris10")]
     hcs = check_hosts(inv, executor, checks_dir, names)
     jobs = []
     for h in names:

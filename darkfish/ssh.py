@@ -84,6 +84,24 @@ class Executor:
     def unblock(self, cred_name: str) -> None:
         self.blocked.discard(cred_name)
 
+    def detect_os(self, host_name: str) -> tuple[str | None, RunResult]:
+        """자산에 OS가 없을 때: 로그인 셸로 uname -s만 실행한다(SunOS → solaris10, Linux → linux)."""
+        t0 = time.monotonic()
+        host = self.inv.hosts[host_name]
+        cred = self.creds.get(host.credential) if host.credential else None
+        if cred is None:
+            return None, self._result(host_name, t0, error="nocred")
+        if host.credential in self.blocked:
+            return None, self._result(host_name, t0, error="auth_blocked")
+        exit, out, err, error = self._exec(host, cred, "uname -s", "", pty=False, cmd_timeout=10)
+        if error == "auth":
+            self.blocked.add(host.credential)
+        name = out.strip().split("\n")[0] if error is None else ""
+        os = {"SunOS": "solaris10", "Linux": "linux"}.get(name)
+        if error is None and os is None:
+            error = "unknown_os"
+        return os, self._result(host_name, t0, exit, out, error, err)
+
     def run(self, host_name: str, script: str, sudo: bool = False, timeout: float | None = None) -> RunResult:
         t0 = time.monotonic()
         host = self.inv.hosts[host_name]

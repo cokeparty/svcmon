@@ -79,7 +79,7 @@ def diagnose(inv: Inventory, executor, store, creds, checks_dir: Path, domain: s
     nodes = scope_nodes(inv, dm)
     services = [n for n in nodes if n in inv.services]
     hosts = sorted({inv.services[s].host for s in services})
-    ssh_hosts = [h for h in hosts if inv.hosts[h].os != "windows"]
+    ssh_hosts = [h for h in hosts if inv.hosts[h].os in ("linux", "solaris10")]
 
     def script(host, name, params=None):
         s = load_script(checks_dir, name, inv.hosts[host].os)

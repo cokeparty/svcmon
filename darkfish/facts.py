@@ -11,7 +11,7 @@ from .scripts import load_script, render
 def run_facts(inv: Inventory, executor, store, checks_dir: Path) -> dict[str, dict]:
     jobs = []
     for h in inv.hosts.values():
-        if h.os == "windows":
+        if h.os not in ("linux", "solaris10"):
             continue
         s = load_script(checks_dir, "facts", h.os)
         jobs.append((h.name, render(s, {}), s.needs_sudo))

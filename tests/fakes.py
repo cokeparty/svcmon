@@ -23,8 +23,10 @@ def rec(*rows) -> str:
 
 
 class FakeExecutor:
-    def __init__(self, results: dict | None = None, by_script: dict | None = None, delay: float = 0.0):
+    def __init__(self, results: dict | None = None, by_script: dict | None = None, delay: float = 0.0,
+                 os: dict | None = None, os_error: str = "timeout"):
         self.results, self.by_script, self.delay = results or {}, by_script or {}, delay
+        self.os, self.os_error = os or {}, os_error
         self.calls_summary: list[tuple[str, str, bool]] = []
         self.scripts: list[tuple[str, str, str]] = []
         self.accepted: list[str] = []
@@ -46,6 +48,10 @@ class FakeExecutor:
 
     def run_many(self, jobs, workers: int = 30, timeout: float | None = None) -> list[RunResult]:
         return [self.run(*j, timeout=timeout) for j in jobs]
+
+    def detect_os(self, host: str):
+        os = self.os.get(host, "linux")
+        return os, RunResult(host, os is not None, 0 if os else None, "", None if os else self.os_error, 0.01)
 
     def accept_new_hostkey(self, host: str) -> None:
         self.accepted.append(host)
