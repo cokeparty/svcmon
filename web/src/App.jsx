@@ -1,34 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, Locked } from './api.js';
-import Status from './Status.jsx';
-import Assets from './Assets.jsx';
+import { api, fmtHM, Locked } from './api.js';
+import Status, { problems } from './Status.jsx';
+import Servers from './Servers.jsx';
+import Services from './Services.jsx';
+import Links from './Links.jsx';
 import Review from './Review.jsx';
 import MapView from './MapView.jsx';
-import Domains from './Domains.jsx';
 import Requests from './Requests.jsx';
 import Panel from './Panel.jsx';
 import { Help, Settings } from './Modals.jsx';
 
 const FISH = '37,92 128,38 184,70 128,102 37,48';
-const TABS = [['status', '현황'], ['assets', '자산'], ['review', '발견'], ['map', '연결 지도'], ['domains', '도메인'], ['requests', '승인 대기']];
+const I = { // 메뉴 아이콘(16px 선)
+  status: <><circle cx="8" cy="8" r="6.3" /><path d="M8 4.6v4.2M8 10.9v.4" /></>,
+  servers: <><rect x="2" y="2.5" width="12" height="4.5" rx="1" /><rect x="2" y="9" width="12" height="4.5" rx="1" /></>,
+  services: <><circle cx="8" cy="8" r="6.3" /><path d="M1.7 8h12.6M8 1.7c2.2 2 2.2 10.6 0 12.6M8 1.7c-2.2 2-2.2 10.6 0 12.6" /></>,
+  links: <><circle cx="3.5" cy="8" r="1.8" /><circle cx="12.5" cy="8" r="1.8" /><path d="M5.3 8h5.4" /></>,
+  map: <><circle cx="3.5" cy="4" r="1.8" /><circle cx="12.5" cy="4" r="1.8" /><circle cx="8" cy="12.5" r="1.8" /><path d="M5 5.2l2.2 5.4M11 5.2l-2.2 5.4M5.3 4h5.4" /></>,
+  review: <><circle cx="7" cy="7" r="4.5" /><path d="M10.4 10.4l4 4" /></>,
+  requests: <><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M5 8.2l2 2 4-4.4" /></>,
+};
+const NAV = [['status', '지금 문제'], ['servers', '서버'], ['services', '서비스'], ['links', '연결'], ['map', '연결 지도'], ['review', '발견'], ['requests', '승인 대기']];
 
 export function Fish({ eye = 'idle', id }) {
   return (
     <svg viewBox="26 28 168 84" aria-hidden="true">
       <polyline className="fish-body" points={FISH} />
-      <circle id={id} className={`fish-eye ${eye}`} cx="158" cy="64" r="9" />
+      <circle id={id} className={`fish-eye ${eye}`} cx="158" cy="64" r="10" />
     </svg>
   );
 }
 
 function setFavicon(color) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="10" fill="#0a1215"/>`
-    + `<g transform="translate(-7.1 7.2) scale(0.354)"><polyline points="${FISH}" fill="none" stroke="#d6e3e8" stroke-width="14" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="6"/></g>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="10" fill="#09131a"/>`
+    + `<g transform="translate(-7.1 7.2) scale(0.354)"><polyline points="${FISH}" fill="none" stroke="#e3edf2" stroke-width="14" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="6"/></g>`
     + `<circle cx="48" cy="29" r="4.5" fill="${color}"/></svg>`;
   const el = document.getElementById('favicon');
   if (el) el.href = 'data:image/svg+xml,' + encodeURIComponent(svg);
 }
-const EYE_COLOR = { ok: '#3fd08a', warn: '#f6b042', fail: '#ff5e4b', idle: '#5f747c' };
+const EYE_COLOR = { ok: '#3fbf98', warn: '#e9b44c', fail: '#ff6b5e', idle: '#5d7886' };
 
 function Lock({ firstRun, onDone }) {
   const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [remember, setRemember] = useState(false), [err, setErr] = useState('');
@@ -61,7 +71,7 @@ function Lock({ firstRun, onDone }) {
   );
 }
 
-const typing = () => { const a = document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.closest('main, .drawer'); };
+const typing = () => { const a = document.activeElement; return a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.closest('main, .pane, .xpop'); };
 
 export default function App() {
   const [state, setState] = useState(null);
@@ -70,7 +80,7 @@ export default function App() {
   const [panel, setPanel] = useState(null);
   const [counts, setCounts] = useState({ pending: 0, review: 0 });
   const [modal, setModal] = useState(null);
-  const [menu, setMenu] = useState(false);
+  const [running, setRunning] = useState(false);
   const busy = useRef(false);
 
   const boot = useCallback(async () => {
@@ -101,50 +111,58 @@ export default function App() {
   const s = core.status && core.status.summary;
   const eye = !s ? 'idle' : s.fail ? 'fail' : s.warn ? 'warn' : s.ok ? 'ok' : 'idle';
   useEffect(() => { setFavicon(EYE_COLOR[eye]); }, [eye]);
-  useEffect(() => { document.body.classList.toggle('drawer-open', !!panel); }, [panel]);
 
   if (!state) return null;
   if (state.error) return <p style={{ padding: 30 }}>서버에 연결할 수 없습니다: {state.error}</p>;
   if (state.locked) return <Lock firstRun={state.first_run} onDone={boot} />;
 
-  const ctx = { ...core, reload, open: setPanel, state };
+  const run = async () => {
+    setRunning(true);
+    try { await api('POST', '/api/status/run', {}); await reload(); } catch (e) { if (!(e instanceof Locked)) alert(e.message); }
+    finally { setRunning(false); }
+  };
+  const ctx = { ...core, reload, open: setPanel, panel, state, run, running };
   const errs = (core.assets && core.assets.errors) || [];
+  const a = core.assets;
+  const n = {
+    status: core.status && core.map ? problems(core.status, core.map).length : 0,
+    servers: a ? a.hosts.length : '', services: a ? a.domains.length : '', links: core.map ? core.map.edges.length : '',
+    review: counts.review, requests: counts.pending,
+  };
+  const ts = core.status && core.status.ts;
   return (
-    <>
-      <header className="top">
-        <a className="brand" href="#/status" aria-label="darkfish 현황"><Fish eye={eye} id="fish-eye" />darkfish{state.demo && <span className="tag">데모</span>}</a>
-        <nav className="tabs" aria-label="화면">
-          {TABS.map(([k, t]) => (
-            <a key={k} href={`#/${k}`} className={view === k ? 'on' : ''}>{t}
-              {k === 'review' && counts.review > 0 && <span className="count soft">{counts.review}</span>}
-              {k === 'requests' && counts.pending > 0 && <span className="count">{counts.pending}</span>}
+    <div className={`app${panel ? ' with-pane' : ''}`}>
+      <aside className="rail">
+        <a className="brand" href="#/status" aria-label="darkfish 지금 문제"><Fish eye={eye} id="fish-eye" />darkfish</a>
+        <nav className="nav" aria-label="화면">
+          {NAV.map(([k, t]) => (
+            <a key={k} href={`#/${k}`} className={view === k ? 'on' : ''}>
+              <svg viewBox="0 0 16 16" aria-hidden="true">{I[k]}</svg>{t}
+              {n[k] !== '' && n[k] !== 0 && <span className={`n${(k === 'status' && n[k]) || (k === 'requests' && n[k]) ? ' r' : ''}`}>{n[k]}</span>}
             </a>))}
         </nav>
-        <div className="top-right">
-          {s && <span className="top-sum">
-            {[['fail', '장애', 'f'], ['warn', '경고', 'w'], ['ok', '정상', 'o']].map(([k, t, c]) => (
-              <span key={k} className={s[k] || k === 'ok' ? c : ''} title={`서버 ${t} ${s[k]}대`}><i className={`lamp ${s[k] || k === 'ok' ? k : 'idle'}`} /><b>{s[k]}</b>{t}</span>))}
-          </span>}
-          <button type="button" className="icon" aria-label="도움말" title="도움말" onClick={() => setModal('help')}>?</button>
-          <button type="button" className="icon" aria-label="설정" title="설정" onClick={() => setMenu((m) => !m)}>⋮</button>
+        <div className="foot">
+          <div>{ts ? <><b>{fmtHM(ts)}</b> 점검 끝<br />5분마다 자동 점검</> : '아직 점검 전'}</div>
+          <div className="foot-btns">
+            <button type="button" className="ghost sm" onClick={() => setModal('help')}>도움말</button>
+            <button type="button" className="ghost sm" onClick={() => setModal('settings')}>비밀번호</button>
+            <button type="button" className="ghost sm" onClick={async () => { await api('POST', '/api/lock', {}).catch(() => {}); boot(); }}>잠그기</button>
+          </div>
         </div>
-        {menu && <div className="menu" onMouseLeave={() => setMenu(false)}>
-          <button onClick={() => { setMenu(false); setModal('settings'); }}>마스터 비밀번호 바꾸기</button>
-          <button onClick={async () => { setMenu(false); await api('POST', '/api/lock', {}).catch(() => {}); boot(); }}>잠그기</button>
-        </div>}
-      </header>
-      {errs.length > 0 && <div className="errbar" role="alert">자산 오류 {errs.length}건(고칠 때까지 점검이 멈춥니다): {errs.slice(0, 3).join(' / ')}</div>}
+      </aside>
       <main>
+        {errs.length > 0 && <div className="errbar" role="alert">자산 오류 {errs.length}건(고칠 때까지 점검이 멈춥니다): {errs.slice(0, 3).join(' / ')}</div>}
         {view === 'status' && <Status {...ctx} />}
-        {view === 'assets' && <Assets {...ctx} />}
+        {view === 'servers' && <Servers {...ctx} />}
+        {view === 'services' && <Services {...ctx} />}
+        {view === 'links' && <Links {...ctx} />}
+        {view === 'map' && <MapView {...ctx} />}
         {view === 'review' && <Review {...ctx} />}
-        {view === 'map' && <MapView {...ctx} drawerOpen={!!panel} />}
-        {view === 'domains' && <Domains {...ctx} />}
         {view === 'requests' && <Requests {...ctx} />}
       </main>
       {panel && <Panel {...ctx} panel={panel} close={() => setPanel(null)} />}
       {modal === 'help' && <Help close={() => setModal(null)} />}
       {modal === 'settings' && <Settings close={() => setModal(null)} />}
-    </>
+    </div>
   );
 }

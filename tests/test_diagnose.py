@@ -147,3 +147,20 @@ def test_domain_was_must_be_reachable():
     assert any("b" in e and "was" in e for e in parse_docs(docs)[1])
     docs["domains"][0]["was"] = ["zz"]
     assert parse_docs(docs)[1]
+
+
+def test_domain_title_env_and_no_entry():
+    # 회사 서비스 표: 서비스명·환경을 도메인에 둔다. "(연결 WAS 없음)"이면 진입점 없이도 등록된다
+    from darkfish.diagnose import scope_nodes
+    from darkfish.inventory import parse_docs
+    docs = {"hosts": [{"name": "h1", "ip": "10.0.0.1"}],
+            "services": [{"id": "a", "host": "h1", "type": "tomcat"}],
+            "domains": [{"name": "hanuri.example.com", "title": "한우리협의회", "env": "PROD"},
+                        {"name": "health.example.com", "title": "헬스PRO", "env": "PROD", "entry": "a", "was": ["a"]}]}
+    inv, errs = parse_docs(docs)
+    assert errs == []
+    d = inv.domains["hanuri.example.com"]
+    assert (d.title, d.env, d.entry) == ("한우리협의회", "PROD", "")
+    assert scope_nodes(inv, d) == []
+    docs["domains"][0]["was"] = ["a"]
+    assert any("entry" in e for e in parse_docs(docs)[1])

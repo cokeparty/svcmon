@@ -42,6 +42,8 @@ def order_nodes(inv: Inventory, entry: str) -> list[str]:
 
 def scope_nodes(inv: Inventory, dm) -> list[str]:
     """진단 범위: was가 있으면 진입점에서 그 WAS까지 가는 경로 위 노드와 그 WAS 아래(DB 등)만."""
+    if not dm.entry:
+        return []
     nodes = order_nodes(inv, dm.entry)
     if not dm.was:
         return nodes

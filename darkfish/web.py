@@ -491,7 +491,7 @@ def _domains(app, body, q, m):
     for d in doms:
         x = last.get(d.name)
         cause = (x or {}).get("detail", {}).get("cause") or {}
-        out.append({"name": d.name, "entry": d.entry, "was": list(d.was), "expect_ip": list(d.expect_ip), "url_path": d.url_path,
+        out.append({"name": d.name, "title": d.title, "env": d.env, "entry": d.entry, "was": list(d.was), "expect_ip": list(d.expect_ip), "url_path": d.url_path,
                     "last": {"status": x["status"], "ts": x["ts"], "cause_node": cause.get("node"),
                              "cause_summary": cause.get("summary")} if x else None})
     return {"domains": out}

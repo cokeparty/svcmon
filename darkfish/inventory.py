@@ -188,7 +188,8 @@ def _parse_items(raw: dict[str, list[tuple[str, dict]]], errs: list[str]) -> tup
         inv.domains[name] = Domain(name=name, entry=str(d.get("entry", "")), was=tuple(str(x) for x in _tuple(d.get("was"))),
                                    expect_ip=tuple(str(x) for x in _tuple(d.get("expect_ip"))),
                                    url_path=str(d.get("url_path", "/") or "/"),
-                                   dns_server=d.get("dns_server"), probe_from=d.get("probe_from"))
+                                   dns_server=d.get("dns_server"), probe_from=d.get("probe_from"),
+                                   title=str(d.get("title", "") or ""), env=str(d.get("env", "") or ""))
 
     # 참조 무결성
     for s in inv.services.values():
@@ -205,6 +206,8 @@ def _parse_items(raw: dict[str, list[tuple[str, dict]]], errs: list[str]) -> tup
             if m not in inv.services:
                 errs.append(f"device '{dv.id}': members에 없는 서비스: {m}")
     for dm in inv.domains.values():
+        if not dm.entry and not dm.was:
+            continue  # 연결된 WEB·WAS가 없는 서비스: 목록에만 있다
         if dm.entry not in node_ids:
             errs.append(f"domain '{dm.name}': entry에 없는 대상: {dm.entry}")
             continue

@@ -59,12 +59,14 @@ class Device:
 @dataclass(frozen=True)
 class Domain:
     name: str
-    entry: str
+    entry: str  # 첫 노드 id. "" = 연결된 WEB·WAS 없음(회사 표의 "(연결 WAS 없음)")
     was: tuple[str, ...] = ()  # 이 도메인을 처리하는 WAS(서비스 id). 진단 범위를 좁힌다
     expect_ip: tuple[str, ...] = ()
     url_path: str = "/"
     dns_server: str | None = None
     probe_from: str | None = None
+    title: str = ""  # 서비스명(회사 서비스 표)
+    env: str = ""  # 환경(PROD, DEV 등)
 
 
 @dataclass

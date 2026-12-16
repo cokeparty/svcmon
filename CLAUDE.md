@@ -72,15 +72,16 @@ AI는 회사 자산 데이터(API 응답·엑셀 등)를 아래 형식 JSON으�
   - `services`: id, host, type(tomcat|python|nginx|apache|iis|postgres|oracle|tibero), ports, home(톰캣 CATALINA_BASE, 모르면 생략: 포트로 찾아 채움),
     health_url(있어야 "완전 정상"까지 확인), log_files, config_files, purpose, connects_to, match(python 프로세스 패턴), db(credential, sid, dbname, port, env)
   - `devices`: id, type(waf|l4), address 또는 vip(host:port), members, connects_to
-  - `domains`: name, entry(첫 노드 id), was(처리 WAS id 목록, entry에서 이어져 있어야 함), expect_ip, url_path, dns_server, probe_from
+  - `domains`(화면의 "서비스"): name(도메인), title(서비스명), env(환경: PROD 등), entry(첫 노드 id, 연결된 WEB·WAS가 없으면 생략), was(처리 WAS id 목록, entry에서 이어져 있어야 함), expect_ip, url_path, dns_server, probe_from
 - 값에는 셸 특수문자를 넣을 수 없다(검사가 막는다). 비밀번호는 자산에 절대 넣지 않는다(계정 이름만).
 - 회사 서비스 표(열: No, 서비스명, 도메인, 환경, WAS·DB·WEB 대수, WEB, WAS 호스트/IP/포트/엔진, DB 호스트/DB명/IP/포트/엔진) 읽는 법.
   표 형식은 바뀔 수 있으니 열 이름을 보고 맞춘다.
   - 한 줄이 "도메인 → WEB → WAS → DB" 경로 하나다. WAS나 DB가 2대 이상이면 같은 서비스가 여러 줄로 나온다. 같은 도메인의 줄을 합친다.
-  - `서비스명` → 그 서버·서비스의 `group`과 `purpose`. `도메인` → domains.name, `was`에는 그 도메인의 WAS 서비스 id를 모두 넣는다.
+  - `서비스명` → domains.title(WEB·WAS·DB 서비스의 `purpose`에도 적어 두면 좋다). `도메인` → domains.name, `환경` → domains.env, `was`에는 그 도메인의 WAS 서비스 id를 모두 넣는다.
+  - 업무(`group`)는 정확한 데이터가 없으면 넣지 않는다. 화면은 업무로 나누지 않는다.
   - `WEB` 칸 `pirproxy01 (203.246.184.198:443)` → 서버 pirproxy01(ip 203.246.184.198)와 WEB 서비스(포트 443).
     엔진을 모르면 type은 nginx로 두고 purpose에 "웹 프록시(엔진 미상)"라고 적는다. 도메인의 entry는 이 WEB 서비스다.
-  - `(직접 노출)`이면 WEB이 없고, 도메인 entry가 WAS 서비스다. `(연결 WAS 없음)`, `(DB 연결 없음)`은 그 부분을 만들지 않는다.
+  - `(직접 노출)`이면 WEB이 없고, 도메인 entry가 WAS 서비스다. `(DB 연결 없음)`은 그 부분을 만들지 않는다. `(연결 WAS 없음)`이면 도메인을 name·title·env만으로 넣는다(entry 생략).
   - WAS 엔진 `tomcat 8.5.78` → type tomcat(버전은 버전 확인으로 채워짐). DB 엔진 `EPAS` → postgres, `oracle 11g` → oracle, `tibero` → tibero. DB명은 db.dbname(Oracle·Tibero는 db.sid).
   - 서비스 id는 `<호스트>-<종류>`(예: ppibpmwas01-tomcat). 같은 호스트에 같은 종류가 둘이면 포트를 붙인다(…-tomcat-8080).
   - connects_to: WEB → WAS, WAS → DB. 같은 서버·서비스는 여러 서비스(도메인)에서 공유되니 중복으로 만들지 않는다.

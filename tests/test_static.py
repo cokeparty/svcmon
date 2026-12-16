@@ -39,9 +39,19 @@ def test_ui_source_contract():
     # 상태 단어(도움말 표와 같음)
     for s in ["완전 정상", "정상(기본 확인)", "연결 확인", "사용 안 함", "미등록", "끊김"]:
         assert s in src, s
-    # 엑셀형 표: 칼럼 필터·정렬·폭 조절, 칼럼 상태 기억
+    # 엑셀형 표: 머리 ⇅ 단추로 값 목록(검색은 앞글자 일치, 체크박스, (필드 값 없음)), 정렬, 폭 조절, 칼럼 상태 기억
     grid = (SRC / "Grid.jsx").read_text(encoding="utf-8")
-    assert "agTextColumnFilter" in grid and "resizable: true" in grid and "getColumnState" in grid and "rowHeight: 28" in grid
-    # 지도: 서버 상자 안 서비스, 더블클릭 초점, 지문이 같으면 다시 그리지 않음
+    assert "startsWith(needle)" in grid and "(필드 값 없음)" in grid and "(모두 선택)" in grid and "doesExternalFilterPass" in grid
+    assert "agTextColumnFilter" not in grid and "resizable: true" in grid and "getColumnState" in grid and "rowHeight: 28" in grid
+    # 지도: 서버 상자 안 서비스, 누르면 이어진 것만, 지문이 같으면 다시 그리지 않음, 업무로 나누지 않음
     m = (SRC / "MapView.jsx").read_text(encoding="utf-8")
-    assert "parentId" in m and "onNodeDoubleClick" in m and "fingerprint" in m
+    assert "parentId" in m and "onNodeClick" in m and "onPaneClick" in m and "fingerprint" in m and "업무" not in m
+    # 메뉴: 서버·서비스·연결 목록. "데모" 표시 없음
+    app = (SRC / "App.jsx").read_text(encoding="utf-8")
+    for k in ["'servers'", "'services'", "'links'", "'map'"]:
+        assert k in app, k
+    assert "데모" not in app
+    # 서비스 목록은 회사 서비스 표 칼럼
+    sv = (SRC / "Services.jsx").read_text(encoding="utf-8")
+    for col in ["서비스명", "도메인", "환경", "WAS 대수", "DB 대수", "WEB 수", "WAS 호스트", "WAS 엔진", "DB명", "DB 엔진"]:
+        assert col in sv, col

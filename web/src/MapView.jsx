@@ -14,7 +14,7 @@ const hostId = (id) => (id.startsWith('host:') ? `h:${id.slice(5)}` : id);
 // 서버 상자: 서버 이름·IP를 위에 적고, 안에 서비스가 들어간다
 function ServerNode({ data }) {
   return (
-    <div className={`srv ${data.status}`}>
+    <div className={`srv ${data.status}${data.sel ? ' sel' : ''}`}>
       <Handle type="target" position={Position.Left} /><Handle type="source" position={Position.Right} />
       <div className="cap"><b>{data.host}</b><span>{data.ip}</span></div>
     </div>);
@@ -38,7 +38,7 @@ function DeviceNode({ data }) {
 const NODE_TYPES = { server: ServerNode, svc: SvcNode, device: DeviceNode };
 
 function edgeStyle(state) {
-  const color = { ok: css('--muted'), broken: css('--fail'), undeclared: css('--warn') }[state] || css('--line');
+  const color = { ok: '#3f7f94', broken: css('--fail'), undeclared: css('--warn') }[state] || '#4a6572';
   return { style: { stroke: color, strokeWidth: state === 'broken' ? 3 : 1.6, strokeDasharray: ['idle', 'undeclared', 'unknown'].includes(state) ? '6 5' : undefined },
     markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 } };
 }
@@ -52,7 +52,7 @@ async function layout(map) {
   const devices = map.nodes.filter((n) => n.kind === 'device');
   const ids = new Set([...services.map((n) => n.id), ...devices.map((n) => n.id), ...Object.keys(servers).map((h) => `h:${h}`)]);
   const edges = map.edges.map((e) => ({ ...e, s: hostId(e.src), t: hostId(e.dst) })).filter((e) => ids.has(e.s) && ids.has(e.t) && e.s !== e.t);
-  // 서로 이어지지 않은 묶음(업무별)을 나눠 따로 배치한 뒤 가로로 줄 맞춰 채운다(ELK는 서버 상자가 있으면 이걸 못 함)
+  // 서로 이어지지 않은 묶음을 나눠 따로 배치한 뒤 가로로 줄 맞춰 채운다(ELK는 서버 상자가 있으면 이걸 못 함)
   const top = (id) => { const n = services.find((x) => x.id === id); return n ? `h:${n.host}` : id; };
   const parent = {};
   const find = (x) => (parent[x] === undefined || parent[x] === x ? (parent[x] = x) : (parent[x] = find(parent[x])));
@@ -119,11 +119,10 @@ function reach(start, edges) {
   return seen;
 }
 
-function Map({ map, open, drawerOpen, reload }) {
+function Map({ map, open, panel, reload }) {
   const rf = useReactFlow();
   const [base, setBase] = useState({ nodes: [], edges: [] });
   const [focus, setFocus] = useState(null);
-  const [group, setGroup] = useState('');
   const [running, setRunning] = useState(false);
   const fp = useRef('');
   const shape = useRef('');
@@ -145,24 +144,21 @@ function Map({ map, open, drawerOpen, reload }) {
     layout(map).then(setBase).catch((e) => console.error(e));
   }, [map]);
 
+  // 누른 서버·서비스와 이어진 것만 남긴다
   const visible = useMemo(() => {
-    let keep = null;
-    if (focus) {
-      const start = focus.startsWith('h:') ? base.nodes.filter((n) => n.parentId === focus).map((n) => n.id).concat(focus) : [focus];
-      keep = reach(start, base.edges);
-    } else if (group) {
-      const g = base.nodes.filter((n) => n.type === 'svc' && n.data.group === group).map((n) => n.id);
-      keep = new Set(g);
-      for (const e of base.edges) if (keep.has(e.source) || keep.has(e.target)) { keep.add(e.source); keep.add(e.target); }
-    }
-    if (!keep) return base;
+    if (!focus) return base;
+    const start = focus.startsWith('h:') ? base.nodes.filter((n) => n.parentId === focus).map((n) => n.id).concat(focus) : [focus];
+    const keep = reach(start, base.edges);
     for (const n of base.nodes) if (n.parentId && keep.has(n.id)) keep.add(n.parentId);
-    return { nodes: base.nodes.map((n) => ({ ...n, hidden: !keep.has(n.id) })), edges: base.edges.map((e) => ({ ...e, hidden: !(keep.has(e.source) && keep.has(e.target)) })) };
-  }, [base, focus, group]);
+    return { nodes: base.nodes.map((n) => ({ ...n, hidden: !keep.has(n.id), data: { ...n.data, sel: n.id === focus } })),
+      edges: base.edges.map((e) => ({ ...e, hidden: !(keep.has(e.source) && keep.has(e.target)) })) };
+  }, [base, focus]);
 
-  useEffect(() => { const t = setTimeout(() => rf.fitView({ padding: 0.12, duration: 250 }), 60); return () => clearTimeout(t); }, [focus, group, drawerOpen, base, rf]);
+  const paneOpen = !!panel;
+  useEffect(() => { const t = setTimeout(() => rf.fitView({ padding: 0.12, duration: 250 }), 250); return () => clearTimeout(t); }, [focus, paneOpen, base, rf]);
 
-  const onNodeClick = useCallback((_, n) => {
+  const pick = useCallback((n) => {
+    setFocus(n.id);
     if (n.type === 'svc') open({ type: 'host', host: n.data.host, focus: n.id });
     else if (n.type === 'server') open({ type: 'host', host: n.data.host });
     else open({ type: 'device', id: n.id });
@@ -172,37 +168,33 @@ function Map({ map, open, drawerOpen, reload }) {
     try { await api('POST', '/api/links/run', {}); await reload(); } catch (e) { if (!(e instanceof Locked)) alert(e.message); }
     finally { setRunning(false); }
   };
-  const groups = [...new Set((map ? map.nodes : []).map((n) => n.group).filter(Boolean))].sort();
   const ts = map && map.edges.some((e) => e.state !== 'unknown');
+  const label = (id) => (id.startsWith('h:') ? id.slice(2) : id);
   return (
-    <section className="mapview">
-      <div className="view-head">
-        <div><h2>연결 지도</h2><p className="sub">{ts ? '서버 상자 안의 원·육각형이 서비스(포트)입니다. 선은 서비스 사이 연결입니다.' : '아직 연결 점검을 하지 않았습니다. 선은 자산에 선언된 연결이고, 상태는 점검 후에 나옵니다.'}</p></div>
-        <div className="actions">
-          <label className="inline-label">업무 <select value={group} onChange={(e) => { setGroup(e.target.value); setFocus(null); }}>
-            <option value="">전체</option>{groups.map((g) => <option key={g}>{g}</option>)}</select></label>
-          <input type="search" list="map-ids" placeholder="서비스·서버 찾기" aria-label="지도에서 찾기"
-            onChange={(e) => { const v = e.target.value.trim(); if (base.nodes.some((n) => n.id === v)) setFocus(v); else if (base.nodes.some((n) => n.id === `h:${v}`)) setFocus(`h:${v}`); }} />
-          <datalist id="map-ids">{base.nodes.map((n) => <option key={n.id} value={n.id.startsWith('h:') ? n.id.slice(2) : n.id} />)}</datalist>
-          {(focus || group) && <button className="ghost" onClick={() => { setFocus(null); setGroup(''); }}>전체 보기</button>}
-          <button className="primary" onClick={runLinks} disabled={running}>{running ? '점검 중…' : '연결 점검 실행'}</button>
-        </div>
-      </div>
-      <p className="hint">{focus ? `${focus.replace('h:', '')}에 이어진 경로만 보고 있습니다.` : '서비스나 서버를 누르면 정보가, 두 번 누르면 이어진 경로만 보입니다.'}</p>
-      <div className="legend">
-        {['ok', 'broken', 'idle', 'undeclared', 'unknown'].map((s) => {
-          const st = edgeStyle(s).style;
-          return <span key={s}><svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" stroke={st.stroke} strokeWidth="3" strokeDasharray={st.strokeDasharray} /></svg>{EDGE[s].text}</span>;
-        })}
-        <span>○ WEB·WAS</span><span>⬡ DB</span><span>모서리 깎인 칸: L4·WAF</span>
+    <section className="view mapview">
+      <div className="top"><h1>연결 지도</h1>
+        <span className="when">{focus ? `${label(focus)}에 이어진 것만 보고 있습니다` : ts ? '서버 상자 안 원·육각형이 서비스(포트), 선이 연결입니다' : '연결 점검 전입니다. 선은 등록된 연결입니다'}</span>
+        <span className="grow" />
+        {focus && <button className="ghost" onClick={() => setFocus(null)}>전체 보기</button>}
+        <input type="search" className="search" list="map-ids" placeholder="서버·서비스 찾기" aria-label="지도에서 찾기"
+          onChange={(e) => { const v = e.target.value.trim(); const n = base.nodes.find((x) => x.id === v || x.id === `h:${v}`); if (n) pick(n); }} />
+        <datalist id="map-ids">{base.nodes.map((n) => <option key={n.id} value={label(n.id)} />)}</datalist>
+        <button className="primary" onClick={runLinks} disabled={running}>{running ? '점검 중…' : '연결 점검'}</button>
       </div>
       <div className="mapbox">
         {map && map.nodes.length ? (
-          <ReactFlow nodes={visible.nodes} edges={visible.edges} nodeTypes={NODE_TYPES} onNodeClick={onNodeClick}
-            onNodeDoubleClick={(_, n) => setFocus(n.id)} onEdgeClick={(_, e) => open({ type: 'edge', edge: e.data })}
+          <ReactFlow nodes={visible.nodes} edges={visible.edges} nodeTypes={NODE_TYPES} onNodeClick={(_, n) => pick(n)}
+            onNodeDoubleClick={(_, n) => pick(n)} onPaneClick={() => setFocus(null)} onEdgeClick={(_, e) => open({ type: 'edge', edge: e.data })}
             nodesDraggable={false} nodesConnectable={false} elementsSelectable minZoom={0.1} maxZoom={2.5} zoomOnDoubleClick={false} fitView
             proOptions={{ hideAttribution: true }} colorMode="dark" />
-        ) : <div className="empty"><b>자산이 없습니다.</b> 자산 화면에서 서비스와 연결 대상을 넣으면 지도가 그려집니다.</div>}
+        ) : <div className="empty"><b>자산이 없습니다.</b> 서버 화면에서 서버와 서비스를, 연결 화면에서 연결을 넣으면 지도가 그려집니다.</div>}
+        <div className="legend">
+          {['ok', 'broken', 'undeclared', 'unknown'].map((s) => {
+            const st = edgeStyle(s).style;
+            return <span key={s}><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke={st.stroke} strokeWidth="2.5" strokeDasharray={st.strokeDasharray} /></svg>{EDGE[s].text}</span>;
+          })}
+          <span>○ WEB·WAS</span><span>⬡ DB</span><span className="cell-muted">누르면 이어진 것만, 빈 곳을 누르면 전체</span>
+        </div>
       </div>
     </section>
   );

@@ -20,10 +20,19 @@ export async function api(method, path, body) {
   return data;
 }
 
-export const fmtTime = (ts) => (ts ? new Date(ts * 1000).toLocaleString('ko-KR', { hour12: false }) : '');
+export const fmtTime = (ts) => {
+  if (!ts) return '';
+  const d = new Date(ts * 1000), z = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
+};
 export const fmtShort = (ts) => {
   if (!ts) return '';
   const d = new Date(ts * 1000);
   const z = (n) => String(n).padStart(2, '0');
   return `${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
+};
+export const fmtHM = (ts) => {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
