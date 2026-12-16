@@ -356,3 +356,35 @@ def test_demo_review_finds_extra_tomcat_and_connection(demo_app):
     r = handle(demo_app, "GET", "/api/review", H, b"")[1]
     assert [s["home"] for s in r["services"]] == ["/app/was31-batch"] and r["services"][0]["ports"] == [8180]
     assert {(c["src"], c["dst"]) for c in r["connections"]} >= {("host:was31", "db51-tibero")}
+
+
+def test_host_account_reuses_same_credentials(unlocked_app):
+    st, r, _ = handle(unlocked_app, "POST", "/api/hosts/account", H, j({"hosts": ["was01", "db01"], "user": "svc", "password": "p1"}))
+    assert st == 200 and r["credential"] == "acct-svc" and r["sudo_credential"] is None
+    r2 = handle(unlocked_app, "POST", "/api/hosts/account", H, j({"hosts": ["web01"], "user": "svc", "password": "p1"}))[1]
+    assert r2["credential"] == "acct-svc"
+    r3 = handle(unlocked_app, "POST", "/api/hosts/account", H,
+                j({"hosts": ["web02"], "user": "svc", "password": "other", "sudo_password": "root-pw"}))[1]
+    assert r3["credential"] == "acct-svc-2" and r3["sudo_credential"] == "acct-svc-3"
+    hosts = {h["name"]: h for h in handle(unlocked_app, "GET", "/api/assets", H, b"")[1]["hosts"]}
+    assert hosts["was01"]["credential"] == "acct-svc" and hosts["web02"]["sudo_credential"] == "acct-svc-3"
+    assert hosts["was01"]["account"] == {"user": "svc", "has_password": True, "sudo": False}
+    assert hosts["web02"]["account"]["sudo"] is True
+    assert unlocked_app.vault.get("acct-svc-3").password == "root-pw"
+
+
+def test_host_account_validation(unlocked_app, app):
+    assert handle(unlocked_app, "POST", "/api/hosts/account", H, j({"hosts": ["nohost"], "user": "a", "password": "b"}))[0] == 400
+    assert handle(unlocked_app, "POST", "/api/hosts/account", H, j({"hosts": ["was01"], "user": "", "password": "b"}))[0] == 400
+
+
+def test_host_account_needs_unlock(app):
+    assert handle(app, "POST", "/api/hosts/account", H, j({"hosts": ["was01"], "user": "a", "password": "b"}))[0] == 423
+
+
+def test_service_db_account(unlocked_app):
+    st, r, _ = handle(unlocked_app, "POST", "/api/services/account", H, j({"service": "db01-tibero", "user": "ro", "password": "x"}))
+    assert st == 200 and r["credential"] == "db-ro"
+    svc = next(s for s in handle(unlocked_app, "GET", "/api/assets", H, b"")[1]["services"] if s["id"] == "db01-tibero")
+    assert svc["db"]["credential"] == "db-ro" and svc["db"]["env"]["TB_SID"] == "TIBERO" and svc["account"]["user"] == "ro"
+    assert handle(unlocked_app, "POST", "/api/services/account", H, j({"service": "web01-nginx", "user": "a", "password": "b"}))[0] == 400

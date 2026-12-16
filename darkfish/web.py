@@ -211,6 +211,15 @@ def _assets(app, body, q, m):
         f = facts.get(s.get("host"), {}).get("detail")
         svc = app.inv.services.get(sid) if app.inv else None
         s["version"] = service_version(f, svc) if f and svc else ""
+    def acct(name, sudo_name=None):
+        if app.vault is None or not name or app.vault.get(name) is None:
+            return None
+        c = app.vault.get(name)
+        return {"user": c.user, "has_password": bool(c.password or c.key_text), "sudo": bool(sudo_name)}
+    for h in raw["hosts"]:
+        h["account"] = acct(h.get("credential"), h.get("sudo_credential"))
+    for s in raw["services"]:
+        s["account"] = acct((s.get("db") or {}).get("credential"))
     return {**raw, "errors": app.inv_errors}
 
 
@@ -551,6 +560,65 @@ def _creds(app, body, q, m):
         hs, ss = users(n)
         items.append({"name": n, **app.vault.info(n), "refs": refs.get(n, 0), "hosts": hs, "services": ss})
     return {"items": items, "missing_names": sorted(n for n in refs if n not in names)}
+
+
+# ---------- 서버·DB 계정 (화면에서는 서버에 붙어 있고, 금고 항목 이름은 알아서 정한다) ----------
+def _account_name(app, prefix: str, user: str, password: str) -> str:
+    """같은 사용자·비밀번호 금고 항목이 있으면 그 이름, 없으면 새 이름으로 저장한다."""
+    for n in app.vault.names():
+        c = app.vault.get(n)
+        if c and c.user == user and c.password == password and not c.key_text:
+            return n
+    base = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{prefix}-{user}")
+    name, i = base, 1
+    while app.vault.get(name) is not None:
+        i += 1
+        name = f"{base}-{i}"
+    app.vault.set(name, Credential(user, password, None, None))
+    return name
+
+
+def _account_body(body) -> tuple[str, str]:
+    user, pw = str(body.get("user") or "").strip(), str(body.get("password") or "")
+    if not user or not pw:
+        raise ApiError(400, "사용자와 비밀번호를 입력하세요")
+    return user, pw
+
+
+@route("POST", "/api/hosts/account")
+def _host_account(app, body, q, m):
+    app.need_vault()
+    hosts = body.get("hosts") or []
+    if not isinstance(hosts, list) or not hosts or app.inv is None or any(h not in app.inv.hosts for h in hosts):
+        raise ApiError(400, "자산에 없는 서버가 있습니다")
+    user, pw = _account_body(body)
+    cred = _account_name(app, "acct", user, pw)
+    sudo_pw = str(body.get("sudo_password") or "")
+    sudo = _account_name(app, "acct", user, sudo_pw) if sudo_pw and sudo_pw != pw else None
+    r = assets.apply(app.store, {"hosts": [{"name": h, "credential": cred, "sudo_credential": sudo} for h in hosts]})
+    if r["errors"]:
+        raise ApiError(400, r["errors"][0], extra={"errors": r["errors"]})
+    for n in {cred, sudo} - {None}:
+        if app.executor is not None:
+            app.executor.unblock(n)
+    app.maybe_reload()
+    return {"credential": cred, "sudo_credential": sudo}
+
+
+@route("POST", "/api/services/account")
+def _service_account(app, body, q, m):
+    app.need_vault()
+    sid = str(body.get("service", ""))
+    doc = next((s for s in app.store.assets_all()["services"] if s.get("id") == sid), None)
+    if doc is None or doc.get("type") not in ("postgres", "oracle", "tibero"):
+        raise ApiError(400, "DB 서비스가 아닙니다")
+    user, pw = _account_body(body)
+    cred = _account_name(app, "db", user, pw)
+    r = assets.apply(app.store, {"services": [{"id": sid, "db": {**(doc.get("db") or {}), "credential": cred}}]})
+    if r["errors"]:
+        raise ApiError(400, r["errors"][0], extra={"errors": r["errors"]})
+    app.maybe_reload()
+    return {"credential": cred}
 
 
 @route("POST", "/api/credentials/import")
